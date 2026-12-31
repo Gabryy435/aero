@@ -2,6 +2,16 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.1.3-beta
+
+**Fixed**
+
+- The moving background was very heavy on the processor: it was drawn from scratch, twice, for every frame. It now looks the same, still at 60 frames per second, for a small part of the work
+- With Liquid Glass off, a page that is standing still is no longer redrawn just because the background behind it moves
+- Dragging and scrolling with a gaming mouse no longer slow the window down: Aero draws once per screen refresh instead of once per mouse message
+- With macros on, listening to the mouse costs almost nothing, also while you play: movements are collected in batches on their own thread and never wake the window
+- Style previews in Settings cost much less while they move
+
 ## 1.1.2-beta
 
 **Fixed**

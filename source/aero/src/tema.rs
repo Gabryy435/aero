@@ -46,6 +46,10 @@ impl Segno {
     pub fn si_muove(self) -> bool {
         !matches!(self, Self::Niente | Self::Immagine)
     }
+    /// Ogni quanti secondi si rifà il disegno mentre si muove: in quel tempo si sposta di meno di un punto.
+    pub fn ogni(self) -> f32 {
+        match self { Self::Petali => 1. / 16., Self::Seta => 1. / 12., _ => 1. / 8. }
+    }
     /// Si sposta abbastanza da vedersi anche attraverso il vetro.
     pub fn svelto(self) -> bool {
         matches!(self, Self::Petali | Self::Seta | Self::Onde)

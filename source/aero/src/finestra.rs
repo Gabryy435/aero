@@ -40,6 +40,7 @@ const RIAPRI: u32 = WM_APP + 3;
 const MACRO_FERMA: u32 = WM_APP + 4;
 /// È venuta in primo piano un'altra finestra.
 const DAVANTI: u32 = WM_APP + 10;
+const PULSANTI: u32 = WM_APP + 11;
 /// La finestra da avvisare: Windows chiama una funzione sola, senza dirle di chi è.
 static DA_AVVISARE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 const T_CERCA: usize = 1;
@@ -94,6 +95,12 @@ struct Finestra {
     chiude: bool,
     vassoio: bool,
     segue: bool,
+    /// Il puntatore si è mosso, o la rotella ha girato, dopo l'ultima immagine: se ne tiene conto una volta per immagine.
+    /// Un mouse da gioco manda fino a ottomila messaggi al secondo: disegnare a ognuno bloccava tutto.
+    mosso: bool,
+    rotella: Option<(f32, bool)>,
+    /// Quando si è disegnata la pagina sul suo foglio.
+    foglio_da: f64,
     /// "Dimensioni del testo" di Windows, da 1 a 2,25.
     testo: f32,
     surrogato: u16,
@@ -189,7 +196,7 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
         let nel_vassoio = nascosta && pref.minimize_tray;
         let mut f = Finestra {
             hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, isolata: a.separata || a.verticale || a.sola_lettura,
-            chiude: false, vassoio: false, segue: false, testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
+            chiude: false, vassoio: false, segue: false, mosso: false, rotella: None, foglio_da: 0., testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
         };
         if !f.isolata {
             crate::blocchi::applica(&f.app.pref);
@@ -276,9 +283,13 @@ fn ciclo() -> i32 {
     let metronomo = con(|f| f.metronomo.as_ref().map(crate::metronomo::Metronomo::segnale)).flatten();
     let mut m = MSG::default();
     let mut andava = false;
+    // Tutto tranne il puntatore che si sposta: a quello si guarda quando si disegna, non a ogni suo messaggio.
+    let tranne_mosse = QS_ALLINPUT & !QS_MOUSEMOVE;
     loop {
+        let mut mosse = false;
         unsafe {
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                mosse |= m.message == WM_MOUSEMOVE;
                 if m.message == WM_QUIT {
                     return m.wParam.0 as i32;
                 }
@@ -294,22 +305,40 @@ fn ciclo() -> i32 {
         }).unwrap_or((false, false));
         if !moto && !anima {
             andava = false;
-            unsafe { let _ = WaitMessage(); }
+            // Mentre il mouse corre sulla finestra ferma bastano duecentocinquanta sguardi al secondo.
+            unsafe {
+                if mosse {
+                    MsgWaitForMultipleObjectsEx(None, 4, tranne_mosse, MWMO_INPUTAVAILABLE);
+                } else {
+                    let _ = WaitMessage();
+                }
+            }
             continue;
         }
         // La prima immagine parte subito, le altre quando lo schermo torna. Un messaggio, per esempio il mouse, interrompe
         // l'attesa ma non la salta: una sola immagine per battito.
         if std::mem::replace(&mut andava, true) {
             let r = unsafe { match metronomo {
-                Some(h) => MsgWaitForMultipleObjectsEx(Some(&[h]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE),
+                Some(h) => MsgWaitForMultipleObjectsEx(Some(&[h]), 100, tranne_mosse, MWMO_INPUTAVAILABLE),
                 None => { std::thread::sleep(Duration::from_millis(16)); WAIT_OBJECT_0 }
             } };
             if r.0 == 1 && metronomo.is_some() {
                 continue;
             }
         }
+        // Dove sta la mano adesso, non all'immagine prima.
+        unsafe {
+            while PeekMessageW(&mut m, None, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+            }
+        }
         if moto || !con(|f| f.leggero()).unwrap_or(true) {
-            con(|f| f.fotogramma(Evento::Nessuno));
+            con(|f| match (f.rotella.take(), f.mosso) {
+                (Some((d, m)), _) => f.evento(Evento::Rotella(d, m)),
+                (None, true) => { f.mosso = false; f.evento(Evento::Muovi) }
+                _ if f.scorre_lo_sfondo() => {}
+                _ => f.fotogramma(Evento::Nessuno),
+            });
             esegui_effetti();
         }
     }
@@ -480,6 +509,10 @@ impl Finestra {
         self.batti();
         let inizio = crate::luci::orologio() * 1000.;
         let tema = self.tema();
+        // Prima di un clic o di un tasto si finisce il movimento che lo precede: l'ordine resta quello della mano.
+        if std::mem::take(&mut self.mosso) && e != Evento::Muovi {
+            self.passata(tema, Evento::Muovi, true);
+        }
         if e != Evento::Nessuno {
             self.passata(tema, e, true);
         }
@@ -503,13 +536,43 @@ impl Finestra {
         self.annunci.extend(nuovi);
     }
 
+    /// A finestra ferma si muove solo lo sfondo: la pagina già pronta gli si appoggia sopra. Falso se serve un'immagine intera.
+    fn scorre_lo_sfondo(&mut self) -> bool {
+        if self.s.in_moto || self.mosso || self.rotella.is_some() || !self.muove || self.app.anima_pagina {
+            return false;
+        }
+        let inizio = crate::luci::orologio() * 1000.;
+        self.batti();
+        let tema = self.tema();
+        // Nell'Aspetto si muovono anche le miniature degli stili: lì il foglio si rinnova al loro passo.
+        let ora = self.s.ora;
+        let miniature = self.app.sezione == crate::app::Sezione::Impostazioni && self.app.pagina_imp == 0 && ora - self.foglio_da > 1000. / 15.;
+        let Some(t) = &mut self.tela else { return true };
+        let pronto = if miniature { None } else { t.solo_sfondo(&tema) };
+        let fatto = match pronto {
+            Some(bene) => bene,
+            // La prima volta la pagina si disegna sul suo foglio, poi basta lui.
+            None if t.stacca(true) => {
+                self.foglio_da = ora;
+                let bene = self.passata(tema, Evento::Nessuno, false);
+                if let Some(t) = &mut self.tela { t.stacca(false); }
+                bene
+            }
+            None => return false,
+        };
+        if let Some((_, v)) = self.tempi.as_mut().filter(|_| fatto) {
+            let ora = crate::luci::orologio() * 1000.;
+            v.push((ora, self.metronomo.as_ref().map_or(0, |m| m.passi()), ora - inizio, true));
+        }
+        fatto
+    }
     /// Se c'è da ridisegnare, o se basta ciò che si muove da solo.
     fn ritmo(&self) -> (bool, bool) {
         unsafe {
             if self.tela.is_none() || !IsWindowVisible(self.hwnd).as_bool() || IsIconic(self.hwnd).as_bool() {
                 return (false, false);
             }
-            if self.s.in_moto || self.muove {
+            if self.s.in_moto || self.muove || self.mosso || self.rotella.is_some() {
                 return (true, false);
             }
             let davanti = GetForegroundWindow();
@@ -611,7 +674,7 @@ impl Finestra {
         let quando = self.app.messaggio.as_ref().map(|m| m.2).into_iter().chain(self.app.tolto.as_ref().map(|x| x.1 - 150.)).reduce(f64::min);
         // Lo sfondo si muove solo mentre Aero è in primo piano.
         let p = &self.app.pref;
-        self.muove = !self.s.riduci && p.moving_background && p.sfondo(&p.edition).si_muove() && unsafe { GetForegroundWindow() } == self.hwnd;
+        self.muove = !self.s.riduci && p.moving_background && p.sfondo(&p.edition).si_muove() && (self.tempi.is_some() || unsafe { GetForegroundWindow() } == self.hwnd);
         unsafe {
             match quando {
                 Some(q) => {
@@ -747,16 +810,16 @@ impl Finestra {
         }
         let c = Campanello(self.hwnd.0 as isize);
         let e = Esecutore::nuovo(UscitaWindows::nuova()?, move |_| c.suona(MACRO_FERMA));
-        let a = Ascolto::nuovo(self.hwnd)?;
+        let a = Ascolto::nuovo(self.hwnd, move || Campanello(c.0).suona(PULSANTI))?;
         let libera = a.scorciatoia;
         self.macro_ = Some((e, a));
         (self.app.attive, self.app.arresto_preso) = (true, !libera);
         if libera { Ok(()) } else { Err("HotkeyUnavailable".into()) }
     }
 
-    fn pulsante_vero(&mut self, l: LPARAM) {
-        let Some((e, a)) = &mut self.macro_ else { return };
-        for (chi, b, giu) in a.eventi(l) {
+    fn pulsanti_veri(&mut self) {
+        let Some((e, a)) = &self.macro_ else { return };
+        for (chi, b, giu) in a.eventi() {
             let Some(m) = self.app.mouse().filter(|m| m.contenitore == chi) else { continue };
             if let Some(x) = self.app.archivio.assegnata(&m.id, b) {
                 e.scatta(&format!("{chi}:{b}"), x, giu);
@@ -1217,7 +1280,7 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                     let _ = TrackMouseEvent(&mut t);
                     if sopra != f.s.sopra {
                         f.s.sopra = sopra;
-                        f.evento(Evento::Muovi);
+                        f.mosso = true;
                     }
                 });
                 return if m == WM_NCMOUSEMOVE { None } else { zero };
@@ -1297,7 +1360,7 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                     // Senza passaggi né trascinamenti il movimento non ridisegna nulla.
                     if sopra != f.s.sopra || f.s.attivo.is_some() {
                         f.s.sopra = sopra;
-                        f.evento(Evento::Muovi);
+                        f.mosso = true;
                     }
                 });
                 return zero;
@@ -1336,7 +1399,11 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                 return Some(LRESULT(isize::from(m == WM_XBUTTONUP || m == WM_XBUTTONDOWN)));
             }
             WM_MOUSEWHEEL => {
-                con(|f| f.evento(Evento::Rotella((w.0 >> 16) as i16 as f32 / 120., w.0 & 4 != 0)));
+                con(|f| {
+                    let maiusc = w.0 & 4 != 0;
+                    let prima = f.rotella.filter(|r| r.1 == maiusc).map_or(0., |r| r.0);
+                    f.rotella = Some((prima + (w.0 >> 16) as i16 as f32 / 120., maiusc));
+                });
                 return zero;
             }
             WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
@@ -1408,16 +1475,8 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                 })??;
                 return Some(r.into());
             }
-            WM_INPUT => {
-                con(|f| f.pulsante_vero(l));
-                return None;
-            }
-            WM_INPUT_DEVICE_CHANGE => {
-                con(|f| {
-                    if let Some((_, a)) = &mut f.macro_ {
-                        a.dimentica(l.0);
-                    }
-                });
+            PULSANTI => {
+                con(|f| f.pulsanti_veri());
                 return zero;
             }
             WM_HOTKEY if w.0 as i32 == ARRESTO => {

@@ -2384,6 +2384,139 @@ mod prove {
         }
     }
 
+    /// Fra un disegno e il successivo lo sfondo passa per le forme giuste: uguale a quello calcolato da capo, in ogni stile.
+    #[test]
+    fn lo_sfondo_mosso_e_quello_vero() {
+        let _turno = Turno::prendi();
+        let mut male = vec![];
+        for edizione in ["Midas", "Carbon"] {
+            for scuro in [true, false] {
+                for (segno, nome) in crate::tema::SFONDI {
+                    let mut b = Banco::nuovo(1080., 720., 1.);
+                    let t = crate::tema::Tema { segno, ..crate::tema::scegli(edizione, scuro) };
+                    let mut foto = |s: f32, dritto: bool| {
+                        (b.t.deriva, b.t.muta, b.t.disegno_dritto) = (s, false, dritto);
+                        b.t.inizia(&t);
+                        b.t.finisci();
+                        b.t.pixel().unwrap().2
+                    };
+                    for s in [20.03, 20.06, 20.11] {
+                        let (a, z) = (foto(s, false), foto(s, true));
+                        let d: Vec<u8> = a.iter().zip(&z).map(|(x, y)| x.abs_diff(*y)).collect();
+                        let (peggio, diversi) = (*d.iter().max().unwrap(), d.iter().filter(|x| **x > 3).count());
+                        if peggio > 24 || diversi > d.len() / 400 {
+                            male.push(format!("{edizione} scuro={scuro} {nome} a {s}: {peggio} livelli, {diversi} valori"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(male.is_empty(), "{}", male.join("\n"));
+    }
+
+    /// La pagina sul suo foglio, appoggiata allo sfondo, è la stessa disegnata sopra: in ogni pagina, chiara e scura.
+    /// E quando lo sfondo si muove resta giusta senza rifarla.
+    #[test]
+    fn la_pagina_sul_foglio_e_la_stessa() {
+        let filo = |scuro: bool| std::thread::spawn(move || {
+            let _turno = Turno::prendi();
+            let mut male = vec![];
+            super::scene(1080., 720., &["home", "home-ghub", "informazioni", "pulsanti-assegnati", "sensibilita", "macro-pronta", "macro-tempi", "profili", "impostazioni", "impostazioni-vetro", "impostazioni-generali", "tastiera", "pulsanti-menu", "comandi", "tolto", "home-realistica"], |nome, mut b| {
+                b.tema = TEMI.iter().position(|t| t.edizione == "Midas" && t.scuro == scuro).unwrap();
+                b.app.pref.edition = "Midas".into();
+                (b.t.vetro, b.app.pref.transparency) = (false, false);
+                b.posa();
+                b.posa();
+                for deriva in [20.03f32, 20.3] {
+                    b.t.deriva = deriva;
+                    b.t.muta = false;
+                    b.passata(Evento::Nessuno);
+                    let intera = b.t.pixel().unwrap().2;
+                    let foglio = if deriva < 20.1 {
+                        assert!(b.t.stacca(true));
+                        b.passata(Evento::Nessuno);
+                        b.t.stacca(false);
+                        b.t.pixel().unwrap().2
+                    } else {
+                        // Un altro istante, con la pagina disegnata in quello di prima.
+                        b.t.deriva = 20.03;
+                        assert!(b.t.stacca(true));
+                        b.passata(Evento::Nessuno);
+                        b.t.stacca(false);
+                        b.t.deriva = deriva;
+                        let mut tema = TEMI[b.tema];
+                        tema.segno = b.app.pref.sfondo(tema.edizione);
+                        assert_eq!(b.t.solo_sfondo(&tema), Some(true));
+                        b.t.pixel().unwrap().2
+                    };
+                    // Le miniature degli sfondi possono restare indietro di un istante: conta tutto il resto.
+                    let diversi = intera.iter().zip(&foglio).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+                    if diversi > if nome == "impostazioni" { 4000 } else { 60 } {
+                        male.push(format!("{nome} scuro={scuro} a {deriva}: {diversi} valori diversi"));
+                    }
+                }
+            });
+            male
+        });
+        let v: Vec<String> = [true, false].map(filo).into_iter().flat_map(|f| f.join().unwrap()).collect();
+        assert!(v.is_empty(), "{}", v.join("\n"));
+    }
+
+    /// Le impostazioni di chi gioca davvero: senza vetro, disegni realistici, sfondo che si muove. Quanto costa un'immagine
+    /// a finestra ferma, e quanto un movimento del mouse mentre si trascina.
+    #[test]
+    #[ignore = "misura, non verifica"]
+    fn costo_con_lo_sfondo_che_si_muove() {
+        let _turno = Turno::prendi();
+        for (nome, s) in [("home", Sezione::Home), ("pulsanti", Sezione::Pulsanti), ("sensibilita", Sezione::Sensibilita), ("macro", Sezione::Macro), ("impostazioni", Sezione::Impostazioni), ("tastiera", Sezione::Tastiera)] {
+            let mut riga = format!("{nome:13}");
+            for vetro in [false, true] {
+                let mut b = Banco::nuovo(1080., 720., 1.);
+                b.app.luci.tastiera = Some(super::tastiera_di_prova());
+                b.app.cartelle_foto = vec![super::foto_di_qui()];
+                b.app.senza_foto = false;
+                b.app.sezione = s;
+                b.app.adotta_luci();
+                b.tema = TEMI.iter().position(|t| t.edizione == "Midas" && t.scuro).unwrap();
+                (b.app.pref.edition, b.app.pref.real_images) = ("Midas".into(), true);
+                (b.t.vetro, b.app.pref.transparency) = (vetro, vetro);
+                b.posa();
+                b.posa();
+                let _ = b.t.pixel();
+                for moto in [false, true] {
+                    let (mut cpu, t) = (0., std::time::Instant::now());
+                    for _ in 0..60 {
+                        b.s.ora += 16.;
+                        b.t.deriva += if moto { 0.016 } else { 0. };
+                        let q = std::time::Instant::now();
+                        b.t.muta = false;
+                        b.passata(Evento::Nessuno);
+                        cpu += q.elapsed().as_secs_f64();
+                    }
+                    let _ = b.t.pixel();
+                    riga += &format!("  {}{}: {:5.2} ms ({:4.2} cpu)", if vetro { "vetro" } else { "senza" }, if moto { "+moto" } else { "" }, t.elapsed().as_secs_f64() * 1000. / 60., cpu * 1000. / 60.);
+                }
+            }
+            println!("{riga}");
+            // A finestra ferma: la pagina è già pronta, si muove solo ciò che ha dietro.
+            let mut b = Banco::nuovo(1080., 720., 1.);
+            b.app.sezione = s;
+            b.tema = TEMI.iter().position(|t| t.edizione == "Midas" && t.scuro).unwrap();
+            (b.t.vetro, b.t.deriva) = (false, 20.);
+            b.posa();
+            b.t.stacca(true);
+            b.t.muta = false;
+            b.passata(Evento::Nessuno);
+            b.t.stacca(false);
+            let (tema, t) = (TEMI[b.tema], std::time::Instant::now());
+            for _ in 0..120 {
+                b.t.deriva += 1. / 60.;
+                assert_eq!(b.t.solo_sfondo(&tema), Some(true));
+            }
+            println!("              ferma, si muove lo sfondo: {:.2} ms", t.elapsed().as_secs_f64() * 1000. / 120.);
+        }
+    }
+
     /// Lo sfondo in movimento ridisegna tutto venti volte al secondo: deve costare poco.
     #[test]
     fn lo_sfondo_in_movimento_costa_poco() {

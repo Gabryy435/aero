@@ -169,6 +169,11 @@ pub struct Tela {
     /// Lo sfondo dell'edizione e la sua versione sfocata: si ridisegnano solo se cambia qualcosa.
     fondo: Option<ID2D1Bitmap1>,
     fondo_vetro: Option<ID2D1Bitmap1>,
+    disegno: Option<DisegnoMosso>,
+    /// Tutto ciò che sta sopra lo sfondo, da solo su un foglio trasparente: vero se vale ancora.
+    foglio: Option<(ID2D1Bitmap1, bool)>,
+    /// Questa immagine si disegna sul foglio invece che sullo sfondo.
+    staccata: bool,
     chiave_fondo: Option<(Tema, u32)>,
     /// Pannelli e testi disegnati, per i controlli automatici.
     pub lastre: Vec<(Rett, Rett)>,
@@ -205,6 +210,9 @@ pub struct Tela {
     pub opaco: f32,
     /// Istante dello sfondo in movimento, in secondi.
     pub deriva: f32,
+    /// Prove: lo sfondo si ridisegna da capo a ogni immagine.
+    #[cfg(test)]
+    pub disegno_dritto: bool,
     scena: Option<ID2D1Bitmap1>,
     finale: Option<ID2D1Bitmap1>,
     /// Gli otto bit che arrivano allo schermo: solo qui si arrotonda, una volta sola.
@@ -296,7 +304,7 @@ impl Tela {
             ombra.SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &12f32.to_le_bytes())?;
             Ok(Self {
                 fissate: HashMap::new(), viste: HashMap::new(), giro: 0, versione: 0, senza_scorte: false, colori: Default::default(), factory, d3d, d, dw, formati: HashMap::new(), testi: HashMap::new(), geometrie: HashMap::new(),
-                pennello, tratto, tratto_icona, sfocatura, grado, canale, ombra, sposta, lente, orlo, tono: 0, mappe: HashMap::new(), fondo: None, fondo_vetro: None, chiave_fondo: None, lastre: vec![], taglio: Default::default(), tonde: Default::default(), vecchia: None, sotto: 0., forma_petalo: Default::default(), grana: None, scritti: Default::default(), senza_testo: false, nascosta: false, foto: HashMap::new(), macchia: None, nero: false, senza: 0, immagine: Default::default(), chiara: false, riposo: 0., sfoca: 14., opaco: 0.4, deriva: 0., scena: None, finale: None, schermo: None, catena: None,
+                pennello, tratto, tratto_icona, sfocatura, grado, canale, ombra, sposta, lente, orlo, tono: 0, mappe: HashMap::new(), fondo: None, fondo_vetro: None, disegno: None, foglio: None, staccata: false, chiave_fondo: None, lastre: vec![], taglio: Default::default(), tonde: Default::default(), vecchia: None, sotto: 0., forma_petalo: Default::default(), grana: None, scritti: Default::default(), senza_testo: false, nascosta: false, foto: HashMap::new(), macchia: None, nero: false, senza: 0, immagine: Default::default(), chiara: false, riposo: 0., sfoca: 14., opaco: 0.4, deriva: 0., #[cfg(test)] disegno_dritto: false, scena: None, finale: None, schermo: None, catena: None,
                 pixel: (0, 0), scala: 1., vetro: true, software, muta: false, sopra: false,
             })
         }
@@ -359,7 +367,7 @@ impl Tela {
         self.scala = scala;
         unsafe {
             self.d.SetTarget(None::<&ID2D1Image>);
-            self.schermo = None;
+            (self.schermo, self.disegno, self.foglio) = (None, None, None);
             (self.scena, self.finale, self.fondo, self.fondo_vetro, self.chiave_fondo, self.vecchia, self.grana) = (None, None, None, None, None, None, None);
             let misura = D2D_SIZE_U { width: l, height: a };
             self.fondo = Some(self.d.CreateBitmap(misura, None, 0, &self.ampia(D2D1_BITMAP_OPTIONS_TARGET))?);
@@ -420,6 +428,16 @@ impl Tela {
             self.d.SetTransform(&Matrix3x2::identity());
         }
         self.prepara_fondo(tema);
+        if let Some((_, vale)) = &mut self.foglio {
+            *vale = false;
+        }
+        if self.staccata && let Some((f, _)) = &self.foglio {
+            unsafe {
+                self.d.SetTarget(f);
+                self.d.Clear(None);
+            }
+            return;
+        }
         unsafe {
             self.d.SetTarget(self.scena.as_ref().unwrap());
             self.d.DrawImage(self.fondo.as_ref().unwrap(), None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
@@ -432,7 +450,7 @@ impl Tela {
             return;
         }
         self.sopra = true;
-        if self.muta {
+        if self.muta || self.staccata {
             return;
         }
         unsafe {
@@ -446,6 +464,9 @@ impl Tela {
     /// `apri_parti` e `chiudi_parti` ogni `parte` riparte dallo sfondo, dentro il suo riquadro e senza toccare fuori.
     pub fn apri_parti(&mut self) {
         (self.sopra, self.muta) = (false, false);
+        if let Some((_, vale)) = &mut self.foglio {
+            *vale = false;
+        }
         unsafe {
             self.d.BeginDraw();
             self.d.SetDpi(96. * self.scala, 96. * self.scala);
@@ -524,11 +545,60 @@ impl Tela {
         unsafe {
             self.d.SetTransform(&Matrix3x2::identity());
         }
+        if self.staccata {
+            if let Some((_, vale)) = &mut self.foglio {
+                *vale = true;
+            }
+            self.unisci_foglio();
+        }
         // Sul nero vero niente grana: accenderebbe punti che devono restare spenti.
         if !self.nero {
             self.stendi_grana();
         }
         self.mostra()
+    }
+    /// Lo sfondo, e sopra il foglio con la pagina.
+    fn unisci_foglio(&self) {
+        let (Some((f, _)), Some(fondo)) = (&self.foglio, &self.fondo) else { return };
+        unsafe {
+            self.d.SetTransform(&Matrix3x2::identity());
+            self.d.SetTarget(self.finale.as_ref().unwrap());
+            self.d.DrawImage(fondo, None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
+            ID2D1DeviceContext::DrawBitmap(&self.d, f, None, 1., D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
+        }
+    }
+    /// Quando si muove solo lo sfondo la pagina non si rifà: sta già sul suo foglio. Vero se è bastato.
+    /// Col vetro acceso non si può, perché lì la pagina è fatta dello sfondo che ha sotto.
+    pub fn solo_sfondo(&mut self, tema: &Tema) -> Option<bool> {
+        if !self.foglio.as_ref().is_some_and(|f| f.1) {
+            return None;
+        }
+        self.muta = false;
+        unsafe {
+            self.d.BeginDraw();
+            self.d.SetDpi(96. * self.scala, 96. * self.scala);
+            self.d.SetTransform(&Matrix3x2::identity());
+        }
+        self.prepara_fondo_per(tema, false);
+        self.unisci_foglio();
+        if !self.nero {
+            self.stendi_grana();
+        }
+        Some(self.mostra())
+    }
+    /// La prossima immagine lascia il suo foglio per `solo_sfondo`. Falso se con questo aspetto non si può.
+    pub fn stacca(&mut self, si: bool) -> bool {
+        self.staccata = false;
+        if !si || self.vetro || self.vecchia.is_some() {
+            return false;
+        }
+        if self.foglio.is_none() {
+            let Some(misura) = self.fondo.as_ref().map(|f| unsafe { f.GetPixelSize() }) else { return false };
+            let p = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_R16G16B16A16_FLOAT, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..self.proprieta(D2D1_BITMAP_OPTIONS_TARGET) };
+            self.foglio = unsafe { self.d.CreateBitmap(misura, None, 0, &p) }.ok().map(|b| (b, false));
+        }
+        self.staccata = self.foglio.is_some();
+        self.staccata
     }
     fn mostra(&mut self) -> bool {
         unsafe {
@@ -894,32 +964,105 @@ impl Tela {
 
     /// Lo sfondo: luce d'ambiente e disegno, uguali col vetro acceso o spento, e la sua copia
     /// sfocata per i pannelli.
+    /// Il disegno dello sfondo mentre si muove, già pronto da appoggiare. Rifarlo da capo costava al processore più di tutta
+    /// la pagina, due volte per immagine, per spostarlo di un decimo di punto. Si calcola poche volte al secondo e in mezzo
+    /// si passa da uno al successivo: fra due forme così vicine la media è la forma di mezzo.
+    fn disegno_mosso(&mut self, t: &Tema) -> Option<ID2D1Bitmap1> {
+        #[cfg(test)]
+        if self.disegno_dritto {
+            self.chiave_fondo = None;
+            return None;
+        }
+        if self.deriva <= 0. {
+            return None;
+        }
+        let ogni = t.segno.ogni();
+        let passo = (self.deriva / ogni).floor();
+        let (l, a) = self.misure();
+        let tutta = rett(0., 0., l, a);
+        if self.disegno.is_none() {
+            let p = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_R16G16B16A16_FLOAT, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..self.proprieta(D2D1_BITMAP_OPTIONS_TARGET) };
+            let misura = unsafe { self.fondo.as_ref()?.GetPixelSize() };
+            let nuova = || unsafe { self.d.CreateBitmap(misura, None, 0, &p) }.ok();
+            self.disegno = Some(DisegnoMosso { tema: *t, passi: [f32::NAN; 2], forme: [nuova()?, nuova()?], ora: nuova()? });
+        }
+        let mut m = self.disegno.take()?;
+        if m.tema != *t {
+            (m.tema, m.passi) = (*t, [f32::NAN; 2]);
+        }
+        if m.passi[1] == passo {
+            m.passi.swap(0, 1);
+            m.forme.swap(0, 1);
+        }
+        let vera = self.deriva;
+        for i in 0..2 {
+            let suo = passo + i as f32;
+            if m.passi[i] != suo {
+                self.deriva = (suo * ogni).max(f32::MIN_POSITIVE);
+                unsafe {
+                    self.d.SetTarget(&m.forme[i]);
+                    self.d.Clear(None);
+                }
+                self.segno(tutta, t, 1.);
+                m.passi[i] = suo;
+            }
+        }
+        self.deriva = vera;
+        let q = (vera / ogni - passo).clamp(0., 1.);
+        unsafe {
+            self.d.SetTarget(&m.ora);
+            self.d.Clear(None);
+            // Sommate, non sovrapposte: a metà strada il disegno pesa quanto agli estremi.
+            self.d.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+            for (b, o) in m.forme.iter().zip([1. - q, q]) {
+                ID2D1DeviceContext::DrawBitmap(&self.d, b, None, o, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
+            }
+            self.d.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+        }
+        let ora = m.ora.clone();
+        self.disegno = Some(m);
+        Some(ora)
+    }
+
     fn prepara_fondo(&mut self, t: &Tema) {
+        self.prepara_fondo_per(t, true);
+    }
+    /// `vetro`: serve anche quello calmo e sfocato che sta dietro ai vetri.
+    fn prepara_fondo_per(&mut self, t: &Tema, vetro: bool) {
         let k = (*t, self.deriva.to_bits() ^ ((self.sfoca * 64.) as u32));
+        #[cfg(test)]
+        let k = (k.0, k.1 ^ u32::from(self.disegno_dritto) << 31);
         if self.chiave_fondo == Some(k) {
             return;
         }
         let (l, a) = self.misure();
+        let disegnato = !matches!(t.segno, Segno::Niente | Segno::Immagine);
+        let mosso = if disegnato { self.disegno_mosso(t) } else { None };
+        let stendi = |io: &Self, quanto: f32| match &mosso {
+            Some(b) => unsafe { ID2D1DeviceContext::DrawBitmap(&io.d, b, None, quanto, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None) },
+            None => io.segno(rett(0., 0., l, a), t, 1.),
+        };
         unsafe {
             self.d.SetTarget(self.fondo.as_ref().unwrap());
             self.d.Clear(Some(&colore(t.sfondo)));
         }
         let tutta = rett(0., 0., l, a);
         self.ambiente(tutta, t);
-        let disegnato = !matches!(t.segno, Segno::Niente | Segno::Immagine);
-        if disegnato {
-            // Dietro al vetro il disegno arriva più calmo: sopra ci sono parole da leggere.
-            self.velo(tutta, SEGNO_NEL_VETRO);
-            self.segno(tutta, t, 1.);
-            self.fine_velo();
-        }
-        unsafe {
-            self.d.SetTarget(self.fondo_vetro.as_ref().unwrap());
-            // I pannelli confondono appena il disegno: sotto i testi resta calmo, ai bordi si piega.
-            self.raggio(self.sfoca.max(2.));
-            self.sfocatura.SetInput(0, self.fondo.as_ref().unwrap(), true);
-            if let Ok(i) = self.sfocatura.GetOutput() {
-                self.d.DrawImage(&i, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
+        if vetro {
+            if disegnato {
+                // Dietro al vetro il disegno arriva più calmo: sopra ci sono parole da leggere.
+                self.velo(tutta, SEGNO_NEL_VETRO);
+                stendi(self, 1.);
+                self.fine_velo();
+            }
+            unsafe {
+                self.d.SetTarget(self.fondo_vetro.as_ref().unwrap());
+                // I pannelli confondono appena il disegno: sotto i testi resta calmo, ai bordi si piega.
+                self.raggio(self.sfoca.max(2.));
+                self.sfocatura.SetInput(0, self.fondo.as_ref().unwrap(), true);
+                if let Ok(i) = self.sfocatura.GetOutput() {
+                    self.d.DrawImage(&i, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
+                }
             }
         }
         if disegnato {
@@ -929,10 +1072,11 @@ impl Tela {
             }
             self.ambiente(tutta, t);
             self.velo_ai_capi(tutta);
-            self.segno(tutta, t, 1.);
+            stendi(self, 1.);
             self.fine_velo();
         }
-        self.chiave_fondo = Some(k);
+        // Senza la parte per i vetri non è completo: la prossima immagine intera lo rifà.
+        self.chiave_fondo = vetro.then_some(k);
         self.versione = self.versione.wrapping_add(1);
     }
 
@@ -1351,9 +1495,8 @@ impl Tela {
         let e = self.resto(r);
         let k = chiave(&[r.l, r.a, e[0], e[1], raggio, -1.], Some(t));
         let (x, y) = ((r.x * self.scala).floor() as i32, (r.y * self.scala).floor() as i32);
-        // Quelle che si muovono davvero seguono ogni immagine; le altre in piccolo avanzano di una frazione di punto al
-        // secondo, e si aggiornano a turno.
-        let ogni = if t.segno.svelto() { 1. / 60. } else { 0.1 };
+        // In piccolo avanzano di mezzo punto al secondo: si aggiornano a turno, mai tutte nella stessa immagine.
+        let ogni = if t.segno.svelto() { 1. / 15. } else { 0.1 };
         let passo = (self.deriva / ogni + (k % 16) as f32 / 16.) as u32;
         if self.stampa(k, x, y, Some(passo)) {
             return;
@@ -2124,6 +2267,13 @@ impl Tela {
     }
 }
 
+/// Il disegno dello sfondo in due istanti vicini, e com'è adesso fra i due.
+struct DisegnoMosso {
+    tema: Tema,
+    passi: [f32; 2],
+    forme: [ID2D1Bitmap1; 2],
+    ora: ID2D1Bitmap1,
+}
 /// Una lente: quanto è larga la fascia curva lungo il bordo, quanto sposta al massimo ciò che si vede, e
 /// quanto separa i colori, come fa un vetro vero.
 #[derive(Clone, Copy)]
