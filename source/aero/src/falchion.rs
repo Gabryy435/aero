@@ -1,0 +1,595 @@
+//! Original ROG Falchion Ace (0B05:1A64), dual USB-C.
+//! Protocol reference: G-Helper, Peripherals/Keyboard/{Models/Falchion,AsusKeyboard}.cs.
+//! Only the vendor interface is opened. Lighting changes are volatile (no profile save).
+
+use crate::hid::{self, Caps, instances, node, parent_of};
+use crate::keyboard::Frame;
+use std::fs::File;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const USB_PREFIX: &str = r"USB\VID_0B05&PID_1A64\";
+const HID_PREFIX: &str = r"HID\VID_0B05&PID_1A64&MI_01\";
+const REPORT_SIZE: usize = 65;
+const TIMEOUT: Duration = Duration::from_millis(650);
+const VERSION: [u8; 3] = [0, 0x12, 0x00];
+const LIGHTING: [u8; 3] = [0, 0x51, 0x2c];
+const PROFILE: [u8; 3] = [0, 0x51, 0x00];
+const SAVE: [u8; 3] = [0, 0x50, 0x55];
+/// In the order of the controller's own mode numbers.
+pub const EFFECTS: [&str; 10] = ["static", "breathing", "cycle", "reactive", "wave", "ripple", "starryNight", "quicksand", "current", "rainDrop"];
+/// Armoury Crate's default rainbow, evenly spaced. The keyboard gets it as seven stops from 14 to
+/// 100 percent: the packet ASUS's own software sends (kept in SignalRGB's Falchion plugin) has the
+/// same colors and positions as the presets inside Armoury Crate.
+pub const RAINBOW: [[u8; 3]; 7] = [[245, 0, 255], [0, 6, 255], [0, 250, 255], [1, 255, 0], [255, 246, 0], [255, 120, 7], [255, 0, 13]];
+/// Pace of the five stored speeds against the normal one: Armoury offers slow, normal and fast.
+/// ASUS does not publish what they mean. Normal at 30 (the pace of filmed keyboards), slow at double
+/// and fast at half all felt too quick on the desk (31 December 2026): each now runs at less
+/// than half its old pace, so fast is about what normal used to be.
+/// Indexes 1 and 3 stay for choices stored by earlier versions.
+pub const SPEEDS: [u8; 5] = [136, 96, 67, 47, 33];
+/// The delay byte: larger is slower. The two ASUS packets known carry 72 for the rainbow and 25
+/// for the color cycle; 30 is the normal value open-source tools use for the other effects.
+fn delay(effect: &str, speed: u8) -> Option<u8> {
+    let normal = match effect { "wave" => 72, "cycle" => 25, _ => 30 };
+    SPEEDS.get(usize::from(speed)).map(|s| (u16::from(*s) * normal / 30).min(255) as u8)
+}
+static ACTIVE_PROFILE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The onboard profile named by the last 12 00 reply, 1 to 6.
+pub fn profile() -> Option<u8> {
+    Some(ACTIVE_PROFILE.load(std::sync::atomic::Ordering::Relaxed)).filter(|p| (1..=6).contains(p))
+}
+type Report = [u8; REPORT_SIZE];
+static EXCHANGE: Mutex<()> = Mutex::new(());
+
+/// The only lighting state the controller reports about itself: the running effect.
+/// Color and brightness are not part of any known reply, so they are never "read".
+pub type Reading = Option<&'static str>;
+
+// Byte 10 of the 12 00 reply, per the G-Helper reference. Checked on the 1A64 by
+// writing each supported effect and reading it back (see live_write_and_read_back).
+fn reading(reply: &Report) -> Reading {
+    Some(match reply[10] {
+        0 => "static",
+        1 => "breathing",
+        2 => "cycle",
+        3 => "reactive",
+        4 => "wave",
+        5 => "ripple",
+        6 => "starryNight",
+        7 => "quicksand",
+        8 => "current",
+        9 => "rainDrop",
+        15 | 0xf1 => "direct",
+        _ => return None,
+    })
+}
+
+/// Passive discovery. The dual-port keyboard exposes exactly one composite USB parent.
+pub fn connected_ids() -> Result<Vec<String>, String> {
+    instances("USB", USB_PREFIX)
+}
+
+fn control_path(id: &str) -> Result<String, String> {
+    if !connected_ids()?
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(id))
+    {
+        return Err("disconnected".into());
+    }
+    let parent = node(id)?;
+    let mut candidates = Vec::new();
+    for hid in instances("HID", HID_PREFIX)? {
+        // HID collection -> interface MI_01 -> physical USB device. This also handles
+        // two identical keyboards without sending to whichever one Windows lists first.
+        if node(&hid).ok().and_then(parent_of).and_then(parent_of) != Some(parent) {
+            continue;
+        }
+        candidates.extend(hid::interface_paths(&hid)?);
+    }
+    match candidates.len() {
+        0 => Err("notExposed".into()),
+        1 => Ok(candidates.remove(0)),
+        _ => Err("ambiguous".into()),
+    }
+}
+
+fn open_vendor(id: &str) -> Result<File, String> {
+    let path = control_path(id)?;
+    let file = hid::open(&path)?;
+    let expected = Caps {
+        usage: 1,
+        page: 0xff00,
+        input: REPORT_SIZE,
+        output: REPORT_SIZE,
+    };
+    if hid::caps(&file) != Some(expected) {
+        return Err("notExposed".into());
+    }
+    Ok(file)
+}
+
+fn transfer(
+    file: &File,
+    report: &mut Report,
+    write: bool,
+    deadline: Instant,
+) -> Result<(), String> {
+    match hid::transfer(file, report, write, deadline)? {
+        REPORT_SIZE => Ok(()),
+        _ => Err("noAck".into()),
+    }
+}
+
+fn reply_matches(reply: &Report, expected: &[u8]) -> Result<bool, String> {
+    if reply[0..3] == [0, 0xff, 0xaa] {
+        return Err("rejected".into());
+    }
+    if !reply.starts_with(expected) {
+        return Ok(false);
+    }
+    if reply[5] == 0xfa || (expected == VERSION && reply[3..].iter().all(|&b| b == 0)) {
+        return Err("rejected".into());
+    }
+    Ok(true)
+}
+
+fn exchange(file: &File, mut request: Report) -> Result<Report, String> {
+    let deadline = Instant::now() + TIMEOUT;
+    // Flush this handle's input queue only, so stale ACKs can't confirm a new write.
+    hid::flush(file)?;
+    transfer(file, &mut request, true, deadline)?;
+    loop {
+        let mut reply = [0; REPORT_SIZE];
+        transfer(file, &mut reply, false, deadline)?;
+        if reply_matches(&reply, &request[..3])? {
+            return Ok(reply);
+        }
+    }
+}
+
+fn query_version(file: &File) -> Result<Reading, String> {
+    let mut request = [0; REPORT_SIZE];
+    request[..3].copy_from_slice(&VERSION);
+    exchange(file, request).map(|reply| {
+        ACTIVE_PROFILE.store(reply[11], std::sync::atomic::Ordering::Relaxed);
+        reading(&reply)
+    })
+}
+
+fn verified_interface(id: &str) -> Result<(File, Reading), String> {
+    let file = open_vendor(id)?;
+    let effect = query_version(&file)?;
+    Ok((file, effect))
+}
+
+/// Query controller version and running effect. No lighting or profile side effects.
+pub fn probe(id: &str) -> Result<Reading, String> {
+    let _guard = EXCHANGE.lock().map_err(|_| "error")?;
+    verified_interface(id).map(|(_, effect)| effect)
+}
+
+fn rgb(color: &str) -> Result<[u8; 3], String> {
+    let hex = color.strip_prefix('#').ok_or("invalidValues")?;
+    if hex.len() != 6 || !hex.bytes().all(|v| v.is_ascii_hexdigit()) {
+        return Err("invalidValues".into());
+    }
+    let v = u32::from_str_radix(hex, 16).map_err(|_| "invalidValues")?.to_be_bytes();
+    Ok([v[1], v[2], v[3]])
+}
+
+/// LEDs wash colors out: the weaker channels look stronger than on a screen, so a pink turns
+/// whitish. The strongest channel is sent untouched, so a key shines as much as before, and
+/// only the others are pulled down. 1.6 is a compromise between screen-accurate (2.2, visibly
+/// dimmer keys) and raw (1.0, pale colors); it has not been measured on this keyboard.
+pub fn led(c: [u8; 3]) -> [u8; 3] {
+    let top = f32::from(c[0].max(c[1]).max(c[2]));
+    // A color that is dim but not off must stay on.
+    c.map(|v| if v == 0 { 0 } else { ((top * (f32::from(v) / top).powf(1.6)).round() as u8).max(1) })
+}
+
+fn lighting_report(f: &Frame) -> Result<Report, String> {
+    let mode = EFFECTS.iter().position(|e| *e == f.effect).ok_or("invalidValues")?;
+    let first = led(rgb(&f.color)?);
+    let second = f.color2.as_deref().map(rgb).transpose()?.map(led);
+    let third = f.color3.as_deref().map(rgb).transpose()?.map(led);
+    if f.brightness > 100 {
+        return Err("invalidValues".into());
+    }
+    let mut frame = [0; REPORT_SIZE];
+    frame[..3].copy_from_slice(&LIGHTING);
+    // At zero brightness select black/static even when the previous effect was cycling.
+    frame[5] = delay(&f.effect, f.speed).ok_or("invalidValues")?;
+    frame[9] = 2; // per-key capable controller
+    if f.brightness == 0 {
+        return Ok(frame);
+    }
+    frame[3] = mode as u8;
+    frame[6] = f.brightness;
+    let mut colors = vec![first];
+    colors.extend(second);
+    for c in f.more.iter().take(4) {
+        colors.push(led(rgb(c)?));
+    }
+    match f.effect.as_str() {
+        "static" | "cycle" => frame[10..13].copy_from_slice(&first),
+        "wave" | "ripple" => {
+            if f.effect == "wave" {
+                // Armoury's own codes, clockwise from the right; 8 runs from the middle to both sides.
+                frame[8] = match f.direction.as_str() { "downRight" => 1, "down" => 2, "downLeft" => 3, "left" => 4, "upLeft" => 5, "up" => 6, "upRight" => 7, "both" => 8, _ => 0 };
+            }
+            if f.random && f.effect == "wave" {
+                frame[10] = RAINBOW.len() as u8;
+                for (i, c) in RAINBOW.iter().enumerate() {
+                    // Armoury squeezes 0..100 into 14..100 and rounds up.
+                    frame[11 + 4 * i] = (14 * 6 + 86 * i).div_ceil(6) as u8;
+                    frame[12 + 4 * i..15 + 4 * i].copy_from_slice(c);
+                }
+            } else if f.random {
+                frame[7] = 1;
+            } else {
+                // A list of stops: position in percent, then its color. The last repeats the first.
+                // A wave of one color would stand still: it runs from that color to dark instead.
+                let mut stops = colors.clone();
+                if stops.len() == 1 {
+                    stops.push(if f.effect == "wave" { [0; 3] } else { first });
+                }
+                stops.push(first);
+                frame[10] = stops.len() as u8;
+                for (i, c) in stops.iter().enumerate() {
+                    frame[11 + 4 * i] = (100 * (i + 1) / stops.len()) as u8;
+                    frame[12 + 4 * i..15 + 4 * i].copy_from_slice(c);
+                }
+            }
+        }
+        "quicksand" => {
+            frame[8] = if f.direction == "up" { 6 } else { 2 };
+            frame[7] = u8::from(f.random);
+            for i in 0..6 {
+                frame[10 + 3 * i..13 + 3 * i].copy_from_slice(&colors[i % colors.len()]);
+            }
+        }
+        effect => {
+            frame[7] = if f.random { 1 } else if second.is_some_and(|c| c != [0; 3]) { 16 } else { 0 };
+            frame[10..13].copy_from_slice(&first);
+            if let Some(c) = second {
+                frame[13..16].copy_from_slice(&c);
+            }
+            if let Some(c) = third.filter(|_| matches!(effect, "starryNight" | "current" | "rainDrop")) {
+                frame[16..19].copy_from_slice(&c);
+            }
+        }
+    }
+    Ok(frame)
+}
+
+/// An ACK confirms command acceptance, not independent optical readback. The effect
+/// is then queried again; a failed query never turns an accepted write into an error.
+pub fn apply(id: &str, frame: &Frame) -> Result<Reading, String> {
+    send(id, lighting_report(frame)?)
+}
+
+fn send(id: &str, request: Report) -> Result<Reading, String> {
+    let _guard = EXCHANGE.lock().map_err(|_| "error")?;
+    let (file, _) = verified_interface(id)?;
+    exchange(&file, request)?;
+    Ok(query_version(&file).unwrap_or(None))
+}
+
+/// LED ids of the ISO board: every key in reading order, row by row, then the ISO Enter.
+/// An id is column * 8 + row of ASUS's own grid (Aura Creator's ROG FALCHION ACE_EU.csv);
+/// G-Helper's FalchionISO map lists the same 69 values.
+pub fn led_ids() -> Vec<u8> {
+    let row = |r: u8, n: u8| (0..n).map(move |j| j * 8 + r);
+    row(0, 15).chain(row(1, 13)).chain([0x71]).chain(row(2, 13)).chain([0x72]).chain(row(3, 15))
+        .chain([0x04, 0x0c, 0x14, 0x34, 0x4c, 0x54, 0x5c, 0x64, 0x6c, 0x74]).chain([0x6a]).collect()
+}
+
+/// The handle kept open while Aero paints the keys itself, so a frame costs five reports and nothing else.
+static STREAM: Mutex<Option<(String, File)>> = Mutex::new(None);
+
+/// One frame of per-key colors, straight to the LEDs: C0 81 count 00, then (led, R, G, B)
+/// for up to fifteen keys per report. Volatile: nothing is stored, and the next 51 2C gives
+/// the lighting back to the keyboard's own effect.
+pub fn direct(id: &str, leds: &[[u8; 4]]) -> Result<(), String> {
+    let _guard = EXCHANGE.lock().map_err(|_| "error")?;
+    let mut slot = STREAM.lock().map_err(|_| "error")?;
+    if slot.as_ref().is_none_or(|(open, _)| open != id) {
+        *slot = Some((id.into(), verified_interface(id)?.0));
+    }
+    let file = &slot.as_ref().unwrap().1;
+    let sent = hid::flush(file).and_then(|()| {
+        leds.chunks(15).try_for_each(|chunk| {
+            let mut request = [0; REPORT_SIZE];
+            (request[1], request[2], request[3]) = (0xc0, 0x81, chunk.len() as u8);
+            for (j, led) in chunk.iter().enumerate() {
+                request[5 + 4 * j..9 + 4 * j].copy_from_slice(led);
+            }
+            // The keyboard confirms each report with C0 82 and the count (seen on a 1A64, 31 December 2026).
+            let deadline = Instant::now() + Duration::from_millis(150);
+            transfer(file, &mut request, true, deadline)?;
+            loop {
+                let mut reply = [0; REPORT_SIZE];
+                transfer(file, &mut reply, false, deadline)?;
+                if reply[..3] == [0, 0xc0, 0x82] {
+                    return Ok(());
+                }
+                if reply[..3] == [0, 0xff, 0xaa] {
+                    return Err("rejected".into());
+                }
+            }
+        })
+    });
+    if sent.is_err() {
+        *slot = None;
+    }
+    sent
+}
+
+/// Closes the streaming handle. The keys keep their last colors until the next command.
+pub fn end_direct() {
+    if let Ok(mut slot) = STREAM.lock() {
+        *slot = None;
+    }
+}
+
+/// Writes the running lighting into the keyboard's active profile. Only on request.
+pub fn save(id: &str) -> Result<(), String> {
+    let mut request = [0; REPORT_SIZE];
+    request[..3].copy_from_slice(&SAVE);
+    send(id, request).map(|_| ())
+}
+
+/// Profiles are 1 to 6 for people; the sixth is number zero for the controller.
+/// The number sits in byte 5, as in G-Helper and SignalRGB.
+pub fn set_profile(id: &str, profile: u8) -> Result<Reading, String> {
+    let mut request = [0; REPORT_SIZE];
+    request[..3].copy_from_slice(&PROFILE);
+    request[5] = profile % 6;
+    send(id, request)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(color: &str, brightness: u8, effect: &str) -> Frame {
+        Frame { color: color.into(), brightness, effect: effect.into(), color2: None, color3: None, more: vec![], random: false, speed: 2, pace: None, direction: "right".into() }
+    }
+
+    #[test]
+    fn only_valid_lighting_commands_and_off() {
+        let red = lighting_report(&frame("#c3001F", 95, "breathing")).unwrap();
+        assert_eq!(&red[..13], &[0, 0x51, 0x2c, 1, 0, 67, 95, 0, 0, 2, 195, 0, 10]);
+        let off = lighting_report(&frame("#ffffff", 0, "cycle")).unwrap();
+        assert_eq!((off[3], off[6], &off[10..13]), (0, 0, &[0u8, 0, 0][..]));
+        assert!(lighting_report(&frame("#000000", 101, "static")).is_err());
+        assert!(lighting_report(&frame("#FF0000", 44, "save")).is_err());
+        assert!(lighting_report(&frame("#00a0+2", 44, "static")).is_err());
+        assert!(lighting_report(&Frame { speed: 5, ..frame("#FF0000", 44, "wave") }).is_err());
+    }
+
+    #[test]
+    fn colors_are_sent_as_the_leds_need_them() {
+        // Black, white and grays are untouched: there is nothing to wash out.
+        assert_eq!((led([0, 0, 0]), led([255, 255, 255]), led([128, 128, 128])), ([0, 0, 0], [255, 255, 255], [128, 128, 128]));
+        // The preset pink: red stays full, green and blue come down so it does not look white.
+        assert_eq!(led([0xf6, 0x91, 0xcf]), [246, 106, 187]);
+        assert_eq!(led([255, 1, 0]), [255, 1, 0]);
+    }
+
+    #[test]
+    fn every_effect_carries_its_own_options() {
+        let (a, b, c) = ([0x30u8, 0x80, 0xf0], [0xf0u8, 0x40, 0x10], [0x20u8, 0x20, 0x90]);
+        let (la, lb, lc) = (led(a), led(b), led(c));
+        let two = |e| Frame { color2: Some("#F04010".into()), color3: Some("#202090".into()), speed: 4, ..frame("#3080F0", 50, e) };
+        // Mode numbers follow the controller's order.
+        for (i, e) in EFFECTS.iter().enumerate() {
+            let r = lighting_report(&two(e)).unwrap();
+            let fast = match *e { "wave" => 79, "cycle" => 27, _ => 33 };
+            assert_eq!((r[3] as usize, r[5], r[6], r[9]), (i, fast, 50, 2), "{e}");
+        }
+        // Two colors, three where the effect has a background.
+        assert_eq!(&lighting_report(&two("reactive")).unwrap()[7..19], &[&[16, 0, 2][..], &la, &lb, &[0, 0, 0]].concat()[..]);
+        assert_eq!(&lighting_report(&two("rainDrop")).unwrap()[7..19], &[&[16, 0, 2][..], &la, &lb, &lc].concat()[..]);
+        // Six colors fill the seven stops the packet has room for, one color fades to dark.
+        let more = vec!["#00FF00".to_string(), "#0000FF".into(), "#FFFF00".into(), "#00FFFF".into()];
+        let six = lighting_report(&Frame { more: more.clone(), ..two("wave") }).unwrap();
+        assert_eq!((six[10], &six[11..15], six[35], &six[36..39]), (7, &[&[14][..], &la].concat()[..], 100, &la[..]));
+        assert_eq!(&lighting_report(&frame("#3080F0", 50, "wave")).unwrap()[10..23], &[&[3, 33][..], &la, &[66, 0, 0, 0, 100], &la].concat()[..]);
+        assert_eq!(&lighting_report(&Frame { more, ..two("quicksand") }).unwrap()[10..28], &[&la[..], &lb, &[0, 255, 0], &[0, 0, 255], &[255, 255, 0], &[0, 255, 255]].concat()[..]);
+        // Rainbow is byte for byte the packet of ASUS's software, but for the slower pace; chosen colors travel as a closed list of stops.
+        let asus = lighting_report(&Frame { random: true, color2: None, ..frame("#000000", 100, "wave") }).unwrap();
+        assert_eq!(&asus[..39], b"\x00\x51\x2C\x04\x00\xA0\x64\x00\x00\x02\x07\x0E\xF5\x00\xFF\x1D\x00\x06\xFF\x2B\x00\xFA\xFF\x39\x01\xFF\x00\x48\xFF\xF6\x00\x56\xFF\x78\x07\x64\xFF\x00\x0D");
+        let rainbow = lighting_report(&Frame { random: true, direction: "left".into(), ..two("wave") }).unwrap();
+        assert_eq!(&rainbow[7..11], &[0, 4, 2, 7]);
+        assert_eq!(&lighting_report(&two("wave")).unwrap()[7..23], &[&[0, 0, 2, 3, 33][..], &la, &[66], &lb, &[100], &la].concat()[..]);
+        let sand = lighting_report(&Frame { direction: "up".into(), ..two("quicksand") }).unwrap();
+        assert_eq!((sand[8], &sand[10..16], &sand[25..28]), (6, &[la, lb].concat()[..], &lb[..]));
+    }
+
+
+    #[test]
+    fn unrelated_packets_and_naks_do_not_confirm_writes() {
+        let mut reply = [0; REPORT_SIZE];
+        reply[..3].copy_from_slice(&VERSION);
+        assert!(!reply_matches(&reply, &LIGHTING).unwrap());
+        assert!(reply_matches(&reply, &VERSION).is_err());
+        reply[..3].copy_from_slice(&LIGHTING);
+        assert!(reply_matches(&reply, &LIGHTING).unwrap());
+        reply[5] = 0xfa;
+        assert!(reply_matches(&reply, &LIGHTING).is_err());
+        reply[..3].copy_from_slice(&[0, 0xff, 0xaa]);
+        assert!(reply_matches(&reply, &LIGHTING).is_err());
+    }
+
+    #[test]
+    fn running_effect_is_read_and_unknown_values_are_not_guessed() {
+        let mut reply = [0; REPORT_SIZE];
+        // Reply captured from a physical 1A64 on 29 December 2026, before any write.
+        reply[..14].copy_from_slice(&[0, 0x12, 0, 0, 0, 5, 0, 1, 0, 6, 7, 3, 0, 2]);
+        assert!(reply_matches(&reply, &VERSION).unwrap());
+        assert_eq!(reading(&reply), Some("quicksand"));
+        reply[10] = 0xf1;
+        assert_eq!(reading(&reply), Some("direct"));
+        reply[10] = 0x5a;
+        assert_eq!(reading(&reply), None);
+    }
+
+    #[test]
+    fn every_key_has_its_own_led() {
+        let mut ids = led_ids();
+        assert_eq!((ids.len(), ids[0], ids[14], ids[28], ids[29], ids[42], ids[43], ids[57], ids[61], ids[68]), (69, 0x00, 0x70, 0x71, 0x02, 0x72, 0x03, 0x73, 0x34, 0x6a));
+        // The same set, read off the Aura Creator device file column by column.
+        let mut grid: Vec<u8> = [(0u8, 0x1f), (1, 0x1f), (2, 0x1f), (3, 0x0f), (4, 0x0f), (5, 0x0f), (6, 0x1f), (7, 0x0f), (8, 0x0f), (9, 0x1f), (10, 0x1f), (11, 0x1f), (12, 0x1f), (13, 0x1d), (14, 0x1f)]
+            .iter().flat_map(|&(column, rows)| (0..5u8).filter(move |r| rows >> r & 1 == 1).map(move |r| column * 8 + r)).collect();
+        ids.sort_unstable();
+        grid.sort_unstable();
+        assert_eq!(ids, grid);
+    }
+
+    /// Diagnostic: what the keyboard answers, if anything, to per-key packets. Volatile.
+    #[test]
+    #[ignore = "WRITES to the connected ROG Falchion Ace"]
+    fn live_direct_replies() {
+        let ids = connected_ids().expect("Windows PnP inventory");
+        assert_eq!(ids.len(), 1);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("LOCALAPPDATA").unwrap() + "/AeroHub/falchion-lighting.json").unwrap()).unwrap();
+        let saved: Frame = serde_json::from_value(saved["frame"].clone()).unwrap();
+        let (file, before) = verified_interface(&ids[0]).unwrap();
+        println!("before {before:?}");
+        let leds = led_ids();
+        let listen = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let mut n = 0;
+            loop {
+                let mut reply = [0; REPORT_SIZE];
+                if transfer(&file, &mut reply, false, end).is_err() {
+                    break;
+                }
+                n += 1;
+                if n <= 6 {
+                    println!("  reply {:02x?}", &reply[..12]);
+                }
+            }
+            println!("  {n} replies in {ms} ms");
+        };
+        hid::flush(&file).unwrap();
+        for (i, chunk) in leds.chunks(15).enumerate() {
+            let mut request = [0; REPORT_SIZE];
+            (request[1], request[2], request[3]) = (0xc0, 0x81, chunk.len() as u8);
+            for (j, id) in chunk.iter().enumerate() {
+                request[5 + 4 * j..9 + 4 * j].copy_from_slice(&[*id, 0, 60, 90]);
+            }
+            let sent = Instant::now();
+            let r = transfer(&file, &mut request, true, Instant::now() + TIMEOUT);
+            println!("packet {i}: write {r:?} in {:?}", sent.elapsed());
+            listen(if i == 0 { 200 } else { 40 });
+        }
+        let mut request = [0; REPORT_SIZE];
+        request[..3].copy_from_slice(&VERSION);
+        println!("version after: {:02x?}", exchange(&file, request).map(|r| r[..14].to_vec()));
+        drop(file);
+        println!("given back: {:?}", apply(&ids[0], &saved));
+    }
+
+    /// Volatile writes only: two seconds of a dim sweep painted key by key, then the saved lighting again.
+    #[test]
+    #[ignore = "WRITES to the connected ROG Falchion Ace"]
+    fn live_direct_frames() {
+        let ids = connected_ids().expect("Windows PnP inventory");
+        assert_eq!(ids.len(), 1, "Connect exactly one Falchion Ace");
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("LOCALAPPDATA").unwrap() + "/AeroHub/falchion-lighting.json").unwrap()).unwrap();
+        let saved: Frame = serde_json::from_value(saved["frame"].clone()).unwrap();
+        println!("before: {:?}", probe(&ids[0]));
+        let leds = led_ids();
+        let (start, mut worst, mut total) = (Instant::now(), Duration::ZERO, Duration::ZERO);
+        let mut outcome = Ok(());
+        for n in 0..60u32 {
+            let frame: Vec<[u8; 4]> = leds.iter().map(|&id| {
+                let wave = (f32::from(id / 8) / 15. - n as f32 / 30.).rem_euclid(1.);
+                let v = (40. + 90. * (1. - (wave * 2. - 1.).abs())) as u8;
+                [id, 0, v, v]
+            }).collect();
+            let sent = Instant::now();
+            outcome = direct(&ids[0], &frame);
+            if outcome.is_err() {
+                break;
+            }
+            worst = worst.max(sent.elapsed());
+            total += sent.elapsed();
+            std::thread::sleep((Duration::from_millis(33) * (n + 1)).saturating_sub(start.elapsed()));
+        }
+        println!("frames: {outcome:?}, 60 in {:?}, mean {:?}, worst {:?}", start.elapsed(), total / 60, worst);
+        println!("while painting: {:?}", probe(&ids[0]));
+        end_direct();
+        println!("given back: {:?} -> {:?}", saved.effect, apply(&ids[0], &saved));
+    }
+
+    /// Volatile writes only. Leaves the user's chosen test look: #A879FF static 60%.
+    #[test]
+    #[ignore = "WRITES to the connected ROG Falchion Ace"]
+    fn live_write_and_read_back() {
+        let ids = connected_ids().expect("Windows PnP inventory");
+        assert_eq!(ids.len(), 1, "Connect exactly one Falchion Ace");
+        println!("before: {:?}", probe(&ids[0]));
+        for effect in EFFECTS {
+            let read = apply(&ids[0], &Frame { random: effect == "wave", ..frame("#A879FF", 60, effect) });
+            println!("{effect} -> ack, read back {read:?}");
+            assert_eq!(read, Ok(Some(effect)));
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        assert_eq!(apply(&ids[0], &frame("#A879FF", 60, "static")), Ok(Some("static")));
+        assert_eq!(probe(&ids[0]), Ok(Some("static")));
+    }
+
+    /// The nine directions of ASUS's rainbow, then the lighting saved on this PC goes back.
+    /// Volatile commands only: nothing is stored in the keyboard.
+    #[test]
+    #[ignore = "WRITES to the connected ROG Falchion Ace"]
+    fn live_rainbow_in_every_direction_then_the_saved_choice() {
+        let ids = connected_ids().expect("Windows PnP inventory");
+        assert_eq!(ids.len(), 1, "Connect exactly one Falchion Ace");
+        let file = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("AeroHub/falchion-lighting.json");
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert!(saved["instance"] == ids[0].as_str() && saved["provider"] == "hid");
+        let saved: Frame = serde_json::from_value(saved["frame"].clone()).unwrap();
+        let read: Vec<_> = crate::keyboard::DIRECTIONS.iter().map(|d| {
+            let r = apply(&ids[0], &Frame { random: true, direction: (*d).into(), ..frame("#A879FF", 60, "wave") });
+            std::thread::sleep(Duration::from_millis(700));
+            (*d, r)
+        }).collect();
+        let back = apply(&ids[0], &saved);
+        println!("{read:?}\nback to {}: {back:?}", saved.effect);
+        assert!(read.iter().all(|(_, r)| *r == Ok(Some("wave"))));
+        assert_eq!(back, Ok(EFFECTS.iter().find(|e| **e == saved.effect).copied()));
+    }
+
+    /// Read-only queries: 12 00 (version, effect, profile) and 12 12 (factory layout).
+    #[test]
+    #[ignore = "requires a connected ROG Falchion Ace"]
+    fn live_dump_read_only_replies() {
+        for id in connected_ids().expect("Windows PnP inventory") {
+            for query in [[0, 0x12, 0x00], [0, 0x12, 0x12]] {
+                let mut request = [0; REPORT_SIZE];
+                request[..3].copy_from_slice(&query);
+                let reply = open_vendor(&id).and_then(|file| exchange(&file, request));
+                assert!(reply.is_ok(), "{query:02x?}: {reply:?}");
+                println!("{query:02x?} -> {:02x?}", reply.map(|r| r[..24].to_vec()));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a connected ROG Falchion Ace"]
+    fn live_version_query() {
+        let ids = connected_ids().expect("Windows PnP inventory");
+        assert!(!ids.is_empty(), "No Falchion Ace present");
+        for id in ids {
+            let effect = probe(&id).expect("vendor controller version query");
+            println!("running effect: {effect:?}");
+        }
+    }
+}

@@ -1,0 +1,18 @@
+# Only the program and its docs are published: everything else in this folder stays on this PC.
+/*
+!/.gitattributes
+!/.gitignore
+!/README.md
+!/CHANGELOG.md
+!/LICENSE
+!/THIRD-PARTY.md
+!/CONTRIBUTING.md
+!/SECURITY.md
+!/build.ps1
+!/publish.ps1
+!/source/
+!/docs/
+/dist/
+target/
+*.exe
+*.zip

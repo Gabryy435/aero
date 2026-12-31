@@ -1,0 +1,62 @@
+[package]
+name = "aero-hub"
+version = "1.1.0-beta"
+edition = "2024"
+description = "Control center for Logitech mice and the ROG Falchion Ace keyboard"
+license = "MIT"
+repository = "https://github.com/Gabryy435/aero"
+publish = false
+default-run = "AeroHub"
+
+[[bin]]
+name = "AeroHub"
+path = "src/main.rs"
+
+[[bin]]
+name = "AeroAura"
+path = "src/aura_worker.rs"
+test = false
+bench = false
+
+# L'installatore: contiene i due programmi già compilati. Lo prepara build.ps1.
+[[bin]]
+name = "Aero-Setup"
+path = "src/installa/main.rs"
+required-features = ["setup"]
+
+[features]
+setup = ["dep:flate2"]
+
+[build-dependencies]
+flate2 = "1"
+sha2 = "0.10"
+
+[dependencies]
+flate2 = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+accesskit = "0.25.2"
+accesskit_windows = "0.35.3"
+windows-numerics = "0.3.1"
+
+[dependencies.windows]
+version = "0.62.2"
+features = [
+  "Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm",
+  "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_DataExchange",
+  "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Performance",
+  "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Variant",
+  "Win32_Security", "Win32_Security_Cryptography", "Win32_Networking_WinHttp", "Win32_Storage_FileSystem", "Win32_Storage_Xps",
+  "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse",
+  "Foundation_Numerics", "Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Controls", "Win32_UI_Accessibility",
+]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.dev]
+opt-level = 1
