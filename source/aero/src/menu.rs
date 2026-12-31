@@ -294,7 +294,7 @@ impl App {
                 let b = crate::macro_vista::blocchi(&m.events);
                 e.push(V { stacco: p.kind.clic(), spento: b.first().is_some_and(|b| b.da == *i), ..v(idn("evento", 1), t("spostaSx")) });
                 e.push(V { spento: b.last().is_some_and(|b| b.da == *i), ..v(idn("evento", 2), t("spostaDx")) });
-                e.push(V { nota: "Canc".into(), stacco: true, ..v(idn("evento", 3), t("elimina")) });
+                e.push(V { nota: t("tastoCanc").into(), stacco: true, ..v(idn("evento", 3), t("elimina")) });
                 e
             }
             Menu::Gruppo(_) => {
@@ -329,8 +329,8 @@ impl App {
     fn voci_macro_altro(&self) -> Vec<V> {
         let ha = self.macro_scelta.is_some();
         vec![
-            V { nota: "Ctrl Z".into(), spento: !self.archivio.puo_annullare(), ..v(idn("macro m", 0), t("disfa")) },
-            V { nota: "Ctrl Y".into(), spento: !self.archivio.puo_ripetere(), ..v(idn("macro m", 1), t("ripeti")) },
+            V { nota: format!("{} Z", t("tastoCtrl")), spento: !self.archivio.puo_annullare(), ..v(idn("macro m", 0), t("disfa")) },
+            V { nota: format!("{} Y", t("tastoCtrl")), spento: !self.archivio.puo_ripetere(), ..v(idn("macro m", 1), t("ripeti")) },
             V { stacco: true, ..v(idn("macro m", 2), t("importa")) },
             v(idn("macro m", 3), t("esporta")),
             V { stacco: true, spento: !ha, ..v(idn("macro m", 4), t("duplica")) },

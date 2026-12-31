@@ -88,7 +88,6 @@ struct Finestra {
     riavvia: bool,
     macro_: Option<(Esecutore<UscitaWindows>, Ascolto)>,
     /// L\'ultimo tentativo di accendere le assegnazioni è andato male: non si insiste a ogni novità.
-    macro_guasto: bool,
     prova: Option<Esecutore<UscitaWindows>>,
     dati: PathBuf,
     isolata: bool,
@@ -189,7 +188,7 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
         let nascosta = a.all_accesso && pref.start_minimized && !a.verticale && a.foto.is_none();
         let nel_vassoio = nascosta && pref.minimize_tray;
         let mut f = Finestra {
-            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, macro_guasto: false, prova: None, dati: a.dati, isolata: a.separata || a.verticale || a.sola_lettura,
+            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, isolata: a.separata || a.verticale || a.sola_lettura,
             chiude: false, vassoio: false, segue: false, testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
         };
         if !f.isolata {
@@ -679,7 +678,9 @@ impl Finestra {
         }
         // Un mouse che torna, o che cambia, può essere una buona occasione per riprovare.
         let come = |q: &crate::motore::Quadro| q.mouse.iter().map(|m| (m.id.clone(), m.assente, m.a_bordo())).collect::<Vec<_>>();
-        self.macro_guasto &= come(&ultimo) == come(&self.app.q);
+        if come(&ultimo) != come(&self.app.q) {
+            self.app.guasto_macro = None;
+        }
         self.allinea_macro();
         while let Ok((k, a)) = self.richieste.try_recv() {
             if let Some(e) = accesso::evento(&self.s, k, a) {
@@ -695,9 +696,10 @@ impl Finestra {
         let volute = self.app.macro_volute();
         if !volute && self.macro_.is_some() {
             self.spegni_macro();
-        } else if volute && self.macro_.is_none() && !self.macro_guasto && !self.isolata {
-            // La scorciatoia di arresto occupata non ferma nulla: lo si dice solo quando le accende una persona.
-            self.macro_guasto = self.accendi_macro().is_err() && self.macro_.is_none();
+        } else if volute && self.macro_.is_none() && self.app.guasto_macro.is_none() && !self.isolata {
+            // Se non partono lo si legge al posto di "Pronta"; la scorciatoia di arresto occupata invece non ferma nulla.
+            let e = self.accendi_macro().err();
+            self.app.guasto_macro = e.filter(|_| self.macro_.is_none());
         }
     }
     /// Il gruppo di pulsanti del gioco si accende quando il gioco viene davanti, e se ne va con lui.
@@ -733,10 +735,10 @@ impl Finestra {
     }
     fn accendi_macro(&mut self) -> Result<(), String> {
         // Già accese: ciò che stava correndo si ferma e le assegnazioni nuove valgono da sole, senza rifare tutto da capo.
-        if let Some((e, a)) = &self.macro_ {
+        if let Some((e, _)) = &self.macro_ {
             e.ferma();
             self.app.attive = true;
-            return if a.scorciatoia { Ok(()) } else { Err("HotkeyUnavailable".into()) };
+            return Ok(());
         }
         self.spegni_macro();
         if self.isolata {
@@ -748,7 +750,7 @@ impl Finestra {
         let a = Ascolto::nuovo(self.hwnd)?;
         let libera = a.scorciatoia;
         self.macro_ = Some((e, a));
-        self.app.attive = true;
+        (self.app.attive, self.app.arresto_preso) = (true, !libera);
         if libera { Ok(()) } else { Err("HotkeyUnavailable".into()) }
     }
 
@@ -933,11 +935,12 @@ fn esegui_effetti() {
                     Effetto::Preferenze(p) => { con(|f| f.preferenze(*p)); }
                     Effetto::Attiva(su) => {
                         con(|f| {
-                            f.macro_guasto = false;
+                            f.app.guasto_macro = None;
                             let r = if su && f.app.macro_volute() { f.accendi_macro() } else { f.spegni_macro(); Ok(()) };
                             if let Err(e) = r {
                                 let ora = f.s.ora;
                                 f.app.avvisa(ora, errore(&e), true);
+                                f.app.guasto_macro = (f.macro_.is_none() && !f.isolata).then_some(e);
                             }
                         });
                     }
@@ -1428,7 +1431,7 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
             MACRO_FERMA => {
                 con(|f| {
                     f.spegni_macro();
-                    f.macro_guasto = true;
+                    f.app.guasto_macro = Some("InputRejected".into());
                     let ora = f.s.ora;
                     f.app.avvisa(ora, errore("InputRejected"), true);
                     f.fotogramma(Evento::Nessuno);

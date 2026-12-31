@@ -148,6 +148,14 @@ pub struct App {
     pub luci: luci::Stato,
     pub archivio: Archivio,
     pub attive: bool,
+    /// Perché le assegnazioni non sono partite, come codice da tradurre. Nulla quando va tutto bene.
+    pub guasto_macro: Option<String>,
+    /// Ctrl Alt Esc è di un altro programma: non può fermare le macro, e non lo si deve promettere.
+    pub arresto_preso: bool,
+    /// L'istante dell'ultima immagine, per chi deve dare un avviso senza averla davanti.
+    pub adesso: f64,
+    /// Quanto è largo il riquadro del disegno nella Home, uguale per tutte le schede.
+    pub largo_quadro: f32,
     /// Fino a quando la seconda scelta del tasto sinistro vale come conferma.
     pub sinistro_fino: f64,
     pub effetti: Vec<Effetto>,
@@ -298,7 +306,7 @@ impl App {
         Self {
             cartelle_foto, foto_piccole: false, bolla_cerca: Default::default(), bolla_pannello: Default::default(), bolla_menu: Default::default(), etichetta: None, pannello_da: rett(0., 0., 0., 0.), alta_info: 0.,
             archivio: Archivio::apri(dati.join("macros.json")),
-            pref, q: Quadro::default(), luci: luci::Stato::default(), attive: false, sinistro_fino: 0., effetti: vec![], sezione: Sezione::Home, tastiera: false,
+            pref, q: Quadro::default(), luci: luci::Stato::default(), attive: false, guasto_macro: None, arresto_preso: false, adesso: 0., largo_quadro: 0., sinistro_fino: 0., effetti: vec![], sezione: Sezione::Home, tastiera: false,
             scelto: None, fonte: None, menu: None, uscita: None, pannello: None, pannello_ultimo: Pannello::Profili, scorri: 0., massimo_pannello: 0., messaggio: None, massimizzata: false, vetro_no: false,
             premuti: [false; 5], sopra_parte: None, mano: None, pref_viva: (0, 20), rinomina: None, programmi: vec![], cima: CIMA, pagina_imp: 0, accesa: None, da_indicare: vec![], indicati: vec![], detti: vec![], adottata: serde_json::Value::Null, indica: 0., scuro: true, pesi_t: [1., 0.], casa_mouse: (0., 0., 1.), casa_tastiera: (0., 0., 1.), volo: 0., volo_t: 0., spazio_testata: (0., 0.), spiega: None, anelli: vec![], ctrl: false, tolto: None, vista: None, scrive: None, macro_scelta: None, bozza_macro: None, registra: None,
             cambia_tasto: None, conto: None, scorri_macro: 0., pause_prima: None, scorri_elenco: 0., scorri_pagina: 0., massimo_pagina: 0., lette: Default::default(), nome_profilo: String::new(), quadro_luci: Default::default(), scheda_t: 0, slot_colore: 0, aura_tutti: false, chiusura: None, da_admin: [false, true], armoury: (false, -1e9), foto: Default::default(), senza_foto: false, in_mano: None, aggiornamento: Default::default(), capsula: rett(0., 0., 0., 0.), firma_fine: 0., benvenuto: false, sorgenti: None, la_fuori: Default::default(), pillola_cerca: rett(0., 0., 0., 0.), dati: dati.clone(), consumo: None, peso_dati: None, alti_profili: [260.; 3], trascina: None, tavolozza: (0, [0.; 3]), tasti_giu: vec![], tocchi: vec![], conta_tocchi: 0, anima_pagina: false, vive: vec![], veste: None,
@@ -323,7 +331,50 @@ impl App {
     /// Perché una macro assegnata non partirebbe: ciò che si legge al posto di "Pronta!".
     pub fn macro_ferme(&self) -> Option<&'static str> {
         let m = self.mouse()?;
-        if !self.pref.assignments_on { Some("macroSpente") } else if m.assente.is_some() { Some("macroAssente") } else if m.a_bordo() { Some("macroMemoria") } else { None }
+        Some(match m.assente {
+            _ if !self.pref.assignments_on => "macroSpente",
+            Some(Assenza::Standby) => "macroAssente",
+            Some(Assenza::Scollegato) => "macroScollegato",
+            _ if m.a_bordo() => "macroMemoria",
+            _ if self.guasto_macro.is_some() => "macroGuaste",
+            _ => return None,
+        })
+    }
+    /// La stessa cosa per esteso: se non sono partite si dice anche la causa.
+    pub fn macro_ferme_testo(&self) -> Option<String> {
+        let k = self.macro_ferme()?;
+        Some(match self.guasto_macro.as_ref().filter(|_| k == "macroGuaste") { Some(e) => format!("{} {}", t(k), Self::frasi(errore(e)).0), None => t(k).into() })
+    }
+    /// Come si fermano le macro, detto solo se è vero.
+    pub fn come_fermarle(&self) -> &'static str {
+        t(if self.arresto_preso { "fermaPreso" } else { "fermaTutto" })
+    }
+    /// Il comando che rimette in moto le macro, quando ce n'è uno: il testo del pulsante.
+    pub fn rimedio_macro(&self) -> Option<&'static str> {
+        match self.macro_ferme()? {
+            "macroSpente" => Some(t("accendi")),
+            "macroMemoria" => Some(t("passaAdAero")),
+            "macroGuaste" => Some(t("riprova")),
+            _ => None,
+        }
+    }
+    pub fn rimedia_macro(&mut self) {
+        if self.macro_ferme() == Some("macroMemoria") {
+            self.usa_memoria(None);
+        }
+        self.accendi_assegnazioni();
+    }
+    /// Dopo aver dato qualcosa da fare a un pulsante: si accende, e alla prima si dice che chiudendo Aero si ferma.
+    pub fn appena_assegnata(&mut self, ora: f64) {
+        let Some((a_bordo, quante)) = self.mouse().map(|m| (m.a_bordo(), self.archivio.quante(&m.id))) else { return };
+        // Con la memoria integrata accesa non parte niente: lo dice lo stato accanto, col tasto per rimediare.
+        if a_bordo {
+            return;
+        }
+        self.accendi_assegnazioni();
+        if quante == 1 && !self.pref.run_background {
+            self.tolto = Some((crate::comandi::Tolto::RestaAttiva, ora + 12_000.));
+        }
     }
     /// Chi assegna un pulsante vuole che funzioni: le assegnazioni si accendono, o ripartono coi dati nuovi.
     pub fn accendi_assegnazioni(&mut self) {
@@ -668,6 +719,7 @@ impl App {
     }
 
     pub fn disegna(&mut self, ui: &mut Ui) {
+        self.adesso = ui.s.ora;
         self.scuro = ui.tema.scuro;
         self.da_indicare.clear();
         let (l, a) = ui.t.misure();

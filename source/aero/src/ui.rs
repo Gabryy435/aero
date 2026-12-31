@@ -186,6 +186,8 @@ pub struct Stato {
     pub appena: Option<Id>,
     /// Dove è passato il puntatore negli ultimi istanti: serve a sapere con che slancio lascia un comando.
     pub scia: Vec<(f64, f32)>,
+    /// La pillola di un selettore mentre la si trascina e appena la si lascia.
+    pub presa_pista: PresaPista,
     /// I numeri che cambiano scorrendo: com'era, com'è, da quando.
     pub cifre: HashMap<Id, (String, String, f64)>,
     /// L'icona su cui si è fermi, da quando, e il nome da dire.
@@ -193,13 +195,35 @@ pub struct Stato {
     pub suggerito: Option<(String, Rett, f64)>,
 }
 
+/// Una sola per volta: di mani ce n'è una.
+#[derive(Default, Clone, Copy)]
+pub struct PresaPista {
+    /// Quanto dista il centro della pillola dal punto in cui la si è afferrata.
+    pub scarto: f32,
+    /// Il selettore appena lasciato, la voce scelta e quando: finché chi lo usa non la conferma la pillola punta già lì.
+    pub verso: Option<(Id, usize, f64)>,
+    /// Il selettore lasciato di slancio: solo lui può rimbalzare.
+    pub lancio: Option<Id>,
+}
+
 impl Stato {
     /// Quanto corre il puntatore in orizzontale, in punti al secondo; zero se si è fermato prima di lasciare.
+    /// Conta l'ultimo movimento: chi va avanti e poi torna indietro sta andando indietro.
     pub fn slancio(&self) -> f32 {
-        match (self.scia.first(), self.scia.last()) {
-            (Some(a), Some(b)) if b.0 - a.0 > 8. && self.ora - b.0 < 60. => (b.1 - a.1) / ((b.0 - a.0) / 1000.) as f32,
-            _ => 0.,
+        let v = &self.scia;
+        let Some(b) = v.last().filter(|b| self.ora - b.0 < 50.) else { return 0. };
+        let (mut a, mut verso) = (*b, 0f32);
+        for p in v.iter().rev().skip(1) {
+            let passo = a.1 - p.1;
+            if b.0 - p.0 > 60. || passo * verso < 0. {
+                break;
+            }
+            if passo != 0. {
+                verso = passo.signum();
+            }
+            a = *p;
         }
+        if b.0 - a.0 < 4. { 0. } else { (b.1 - a.1) / ((b.0 - a.0) / 1000.) as f32 }
     }
     /// L'elemento più in alto sotto il puntatore.
     pub fn colpito(&self) -> Option<Id> {
@@ -370,7 +394,9 @@ impl<'a> Ui<'a> {
             *m = Molla { x: meta, v: 0., t: ora };
             return (meta, 0.);
         }
-        let mut resta = ((ora - m.t) / 1000.).clamp(0., 0.6) as f32;
+        // Una molla ferma non ha tempo da recuperare: riparte da un'immagine sola, anche dopo minuti di sosta.
+        let massimo = if m.v == 0. { 1. / 60. } else { 0.6 };
+        let mut resta = ((ora - m.t) / 1000.).clamp(0., massimo) as f32;
         m.t = ora;
         while resta > 0. {
             let dt = resta.min(0.004);

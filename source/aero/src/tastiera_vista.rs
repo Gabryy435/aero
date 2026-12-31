@@ -750,7 +750,11 @@ impl App {
         if riprova {
             let lp = ui.larghezza_pulsante(t("riprova"));
             if ui.pulsante(id("riprova tastiera"), rett(d - lp, a - 62., lp, 40.), t("riprova"), Peso::Secondario, false) {
-                self.effetti.push(Effetto::Luci(Lavoro::Leggi));
+                // Riprova vuol dire rifare ciò che non è riuscito; se non c'era nulla in sospeso si rilegge la tastiera.
+                let l = self.luci.fallito.take().unwrap_or(Lavoro::Leggi);
+                self.luci.errore = None;
+                self.luci.in_corso = Some(l.clone());
+                self.effetti.push(Effetto::Luci(l));
             }
             x = d - lp - 16.;
         }

@@ -16,6 +16,8 @@ use std::collections::HashSet;
 pub struct Registra {
     pub tenuti: HashSet<(bool, i32)>,
     pub ultimo: Option<f64>,
+    /// Com'era la macro prima, coi tempi da poter rimettere: se non si preme niente torna lei.
+    pub prima: (Vec<Passo>, Option<(String, Vec<Passo>)>),
 }
 
 pub fn nome_tasto(p: &Passo) -> String {
@@ -23,9 +25,17 @@ pub fn nome_tasto(p: &Passo) -> String {
     if p.kind.clic() {
         return t(&format!("m.{}", macros::PULSANTI[(v.clamp(1, 5) - 1) as usize])).into();
     }
+    // I nomi che cambiano da una tastiera all'altra stanno nelle lingue: Canc, Del, Entf, Suppr.
+    let lato = |nome: &str, sinistro: bool| format!("{nome} {}", t(if sinistro { "latoSinistro" } else { "latoDestro" }));
+    match v {
+        160 | 161 => return lato("Shift", v == 160),
+        162 | 163 => return lato(t("tastoCtrl"), v == 162),
+        164 => return lato("Alt", true),
+        _ => {}
+    }
     let fisso = match v {
-        8 => "⌫", 9 => "Tab", 16 => "Shift", 17 => "Ctrl", 18 => "Alt", 19 => "Pause", 20 => "Caps", 27 => "Esc", 33 => "Pag↑", 34 => "Pag↓", 35 => "End", 36 => "Home", 37 => "←", 38 => "↑",
-        39 => "→", 40 => "↓", 45 => "Ins", 46 => "Canc", 91 | 92 => "Win", 93 => "Menu", 160 => "Shift S", 161 => "Shift D", 162 => "Ctrl S", 163 => "Ctrl D", 164 => "Alt S", 165 => "AltGr",
+        8 => "⌫", 9 => "Tab", 16 => "Shift", 17 => t("tastoCtrl"), 18 => "Alt", 19 => "Pause", 20 => "Caps", 27 => t("tastoEsc"), 33 => t("tastoPagSu"), 34 => t("tastoPagGiu"), 35 => t("tastoFine"), 36 => t("tastoInizio"),
+        37 => "←", 38 => "↑", 39 => "→", 40 => "↓", 45 => t("tastoIns"), 46 => t("tastoCanc"), 91 | 92 => "Win", 93 => "Menu", 165 => "AltGr",
         186..=192 | 219..=226 => return simbolo(v),
         _ => "",
     };
@@ -153,7 +163,7 @@ impl App {
         }
     }
     pub fn lascia_macro(&mut self) {
-        self.fine_registrazione(0.);
+        self.fine_registrazione(self.adesso);
         self.cambia_tasto = None;
         self.scrive = None;
         if self.bozza_macro.as_ref().is_some_and(|m| m.name.trim().is_empty()) {
@@ -242,10 +252,19 @@ impl App {
     }
     pub fn fine_registrazione(&mut self, ora: f64) {
         let Some(r) = self.registra.take() else { return };
+        // Non si è premuto niente: chi ha cambiato idea ritrova la macro com'era.
+        if let Some(m) = self.bozza_macro.as_mut().filter(|m| m.events.is_empty()) {
+            (m.events, self.pause_prima) = r.prima;
+            return self.effetti.push(Effetto::Attiva(true));
+        }
         if let Some(m) = &mut self.bozza_macro {
             let mut tenuti: Vec<_> = r.tenuti.into_iter().collect();
             tenuti.sort();
             m.events.extend(tenuti.into_iter().map(|(c, v)| passo(if c { Tipo::ClicSu } else { Tipo::TastoSu }, v)));
+            // Quella di prima si può ancora rimettere, da un avviso che lo dice.
+            if !r.prima.0.is_empty() && r.prima.0 != m.events {
+                self.tolto = Some((Tolto::Sequenza { id: m.id.clone(), prima: r.prima.0 }, ora + 9000.));
+            }
         }
         self.salva_macro(ora);
         // Erano ferme solo per la registrazione.
@@ -435,19 +454,20 @@ impl App {
         // Assegnata ma ferma: si dice il perché, e se dipende da una scelta c'è il tasto per rimediare.
         let ferme = self.macro_ferme().filter(|_| !dove.is_empty() && !registra);
         let mut fino = rp.x;
-        if !dove.is_empty() && !registra && !matches!(ferme, Some("macroAssente" | "macroMemoria")) {
+        let rimedio = self.rimedio_macro();
+        if !dove.is_empty() && !registra && (ferme.is_none() || rimedio.is_some()) {
             let accese = ferme.is_none();
-            let testo = t(if accese { "fermaMacro" } else { "accendi" });
+            let testo = rimedio.unwrap_or(t("fermaMacro"));
             let la = ui.larghezza_pulsante(testo);
-            // Fermarle non è urgente come accenderle: in una finestra stretta resta la scorciatoia.
-            if !accese || fino - la - 8. - rn.destra() > 330. {
+            // Fermarle non è urgente come accenderle: in una finestra stretta resta la scorciatoia, se funziona.
+            if !accese || self.arresto_preso || fino - la - 8. - rn.destra() > 330. {
                 fino -= la + 8.;
                 if ui.pulsante(id("ferma macro"), rett(fino, r.y, la, 40.), testo, if accese { Peso::Secondario } else { Peso::Primario }, false) {
                     if accese {
                         self.cambia_pref(|p| p.assignments_on = false);
                         self.effetti.push(Effetto::Attiva(false));
                     } else {
-                        self.accendi_assegnazioni();
+                        self.rimedia_macro();
                     }
                 }
             }
@@ -460,13 +480,27 @@ impl App {
             (errore(e).into(), tema.ambra)
         } else if dove.is_empty() {
             (t("mancaDue").into(), tema.testo)
-        } else if let Some(k) = ferme {
-            (t(k).into(), tema.ambra)
+        } else if ferme.is_some() {
+            (self.macro_ferme_testo().unwrap_or_default(), tema.ambra)
         } else {
-            (format!("{} {}", t("prontaMacro").replace("{n}", &dove.join(", ")), t("fermaTutto").replace(" + ", "\u{a0}+\u{a0}")), tema.testo)
+            // "Pronta" vale finché Aero resta aperta, se non le si è detto di restare anche dopo.
+            let k = if self.pref.run_background { "prontaMacro" } else { "prontaAperta" };
+            // Di molti pulsanti se ne nominano due.
+            let quali = if dove.len() > 3 { format!("{} +{}", dove[..2].join(", "), dove.len() - 2) } else { dove.join(", ") };
+            let pronta = t(k).replace("{n}", &quali);
+            // Come fermarle si scrive se funziona la scorciatoia; se no c'è il tasto qui accanto.
+            (if self.arresto_preso { pronta } else { format!("{pronta} {}", t("fermaTutto").replace(" + ", "\u{a0}+\u{a0}")) }, tema.testo)
         };
         let spazio = fino - rn.destra() - 32.;
-        let p = ui.t.impagina(&stato, Stile::Secondario, Some(spazio), 3);
+        // Se la frase intera non ci sta resta cosa succede; il perché si legge premendo il tasto accanto.
+        let mut p = ui.t.impagina(&stato, Stile::Secondario, Some(spazio), 3);
+        if p.tagliato {
+            p = ui.t.impagina(stato.split([':', '.']).next().unwrap_or(&stato), Stile::Secondario, Some(spazio), 3);
+            // Nella finestra più stretta, con la parola più lunga sul tasto accanto, resta "Pronta".
+            if p.tagliato && ferme.is_none() {
+                p = ui.t.impagina(t("prontaMacro").split(':').next().unwrap_or_default(), Stile::Secondario, Some(spazio), 3);
+            }
+        }
         ui.t.disegna(&p, rn.destra() + 16., rn.cy() - p.a / 2., c);
         ui.nodo(id("stato macro"), rett(rn.destra() + 16., rn.cy() - p.a / 2., p.l, p.a), Ruolo::Stato, &stato, Extra::default());
         ui.s.nodi.last_mut().unwrap().tagliato = p.tagliato;
@@ -516,11 +550,10 @@ impl App {
             if registra {
                 self.fine_registrazione(ora);
             } else {
-                // Registrare di nuovo sostituisce: si riparte da un foglio pulito, e Ctrl Z lo riporta.
-                self.bozza_macro.as_mut().unwrap().events.clear();
-                self.pause_prima = None;
+                // Si riparte da un foglio pulito; quella di prima resta da parte finché non ce n'è una nuova.
+                let prima = (std::mem::take(&mut self.bozza_macro.as_mut().unwrap().events), self.pause_prima.take());
                 self.effetti.push(Effetto::Attiva(false));
-                self.registra = Some(Registra { tenuti: HashSet::new(), ultimo: None });
+                self.registra = Some(Registra { tenuti: HashSet::new(), ultimo: None, prima });
             }
         }
         ui.t.riempi(area, TONDO_GRUPPO, ui.velina(0.05));
@@ -589,7 +622,8 @@ impl App {
         for (i, b) in v.iter().enumerate() {
             let l = (ui.t.largo(&nomi[i], Stile::Testo) + 32.).clamp(hp, 220.);
             let dopo = if i + 1 == n && b.pausa == 0 { 0. } else if tempi { 74. } else { 22. };
-            if x + l > area.destra() - 14. {
+            // Anche la sua pausa deve starci: se no uscirebbe dal riquadro.
+            if x + l + if tempi { dopo } else { 0. } > area.destra() - 14. && x > area.x + 14. {
                 (x, y) = (area.x + 14., y + hp + 10.);
             }
             posti.push((rett(x, y, l, hp), dopo));
@@ -635,7 +669,7 @@ impl App {
                 Forma::Tocco => 0.3,
                 Forma::Tieni => 0.18,
                 _ => 0.09,
-            };
+            } * if tema.edizione == "Contrasto" { 0.7 } else { 1. };
             ui.t.riempi(r, 12., tema.accento.alfa(base + 0.12 * caldo));
             let testo = if attesa { "…" } else { nomi[i].as_str() };
             let p = ui.t.impagina(testo, Stile::Testo, Some(r.l - 16.), 1);
@@ -802,8 +836,7 @@ impl App {
             }
             let cosa = (!su).then(|| macros::Scelta::Macro(m.id.clone()));
             match self.archivio.assegna(&x.id, PULSANTI[i].0, cosa) {
-                Ok(()) if x.a_bordo() && !su => self.avvisa(ora, errore("modalita"), true),
-                Ok(()) if !su => self.accendi_assegnazioni(),
+                Ok(()) if !su => self.appena_assegnata(ora),
                 Ok(()) => self.effetti.push(Effetto::Attiva(true)),
                 Err(e) => self.avvisa(ora, errore(&e), true),
             }

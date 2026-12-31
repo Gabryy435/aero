@@ -295,6 +295,9 @@ impl<M: Mondo> Motore<M> {
             }
         }
         // Un ricevitore staccato trasforma lo standby in scollegato, e viceversa.
+        for m in self.q.mouse.iter_mut().filter(|m| m.assente.is_some()) {
+            m.assente = Some(if presenti.iter().any(|p| p.contenitore == m.contenitore) { Assenza::Standby } else { Assenza::Scollegato });
+        }
         self.q.silenzioso = false;
         for p in &presenti {
             if self.vivi.values().any(|v| v.contenitore == p.contenitore) {
@@ -879,6 +882,22 @@ mod prove {
         assert_eq!((arrivato.mouse[0].livelli.dpi[0], arrivato.mouse[0].letto.batteria), (1000, Some(50)));
     }
 
+    #[test]
+    fn chi_dorme_e_poi_si_stacca_risulta_staccato() {
+        let mut b = Banco::nuovo("dorme-stacca");
+        b.scena.borrow_mut().muto = true;
+        b.avanti(31_000);
+        assert_eq!(b.q().assente, Some(Assenza::Standby));
+        b.scena.borrow_mut().presente = false;
+        b.avanti(31_000);
+        assert_eq!(b.q().assente, Some(Assenza::Scollegato), "il ricevitore non c'è più");
+        b.scena.borrow_mut().presente = true;
+        b.avanti(31_000);
+        assert_eq!(b.q().assente, Some(Assenza::Standby), "ricollegato, ma dorme ancora");
+        b.scena.borrow_mut().muto = false;
+        b.avanti(31_000);
+        assert_eq!(b.q().assente, None);
+    }
     #[test]
     fn standby_distinto_da_scollegato() {
         let mut b = Banco::nuovo("standby");

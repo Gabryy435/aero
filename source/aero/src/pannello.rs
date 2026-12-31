@@ -41,7 +41,7 @@ impl App {
         });
         ui.nodo(id("pannello"), r, Ruolo::Finestra, titolo, Extra::default());
         ui.testo(r.x + 24., r.y + 20., titolo, Stile::Titolo, ui.tema.testo, Allinea::Inizio);
-        let chiudi = ui.icona_pulsante(id("pannello chiudi"), rett(r.destra() - 46., r.y + 15., 32., 32.), Icona::Chiudi, t("chiudi"), None);
+        let chiudi = ui.icona_pulsante(id("pannello chiudi"), rett(r.destra() - 46., r.y + 15., 32., 32.), Icona::Chiudi, &format!("{}: {titolo}", t("chiudi")), None);
         let area = rett(r.x, r.y + 60., r.l, r.a - 68.);
         // Il contenuto scorre: l'altezza vera si conosce dopo averlo disegnato.
         if let Evento::Rotella(d, _) = ui.evento
@@ -184,20 +184,22 @@ impl App {
     }
 
     /// Una scelta in un elenco dove ne vale una sola: il pallino, il nome, sotto cosa contiene. `destra` resta libera.
+    /// `vera`: è già così, non solo chiesta. Finché non lo è il pallino resta vuoto.
     #[allow(clippy::too_many_arguments)]
-    fn scelta(ui: &mut Ui, k: Id, r: Rett, nome: &str, nota: &str, qui: bool, destra: f32, spento: bool) -> bool {
+    fn scelta(ui: &mut Ui, k: Id, r: Rett, nome: &str, nota: &str, qui: bool, vera: bool, destra: f32, spento: bool) -> bool {
         let tema = ui.tema;
         let zona = rett(r.x, r.y, r.l - destra, r.a);
         let q = ui.tocca(k, zona, Ruolo::Radio, nome, Extra { valore: (!nota.is_empty()).then(|| nota.into()), scelto: Some(qui), spento, ..Default::default() });
         let caldo = ui.anima(k ^ 1, f32::from(q.sopra), 100.);
         let su = ui.anima(k ^ 2, f32::from(qui), 160.);
+        let pieno = ui.anima(k ^ 4, f32::from(qui && vera), 160.);
         let velo = if spento { 0.45 } else { 1. };
         let tondo = concentrico(TONDO, 12.);
         ui.t.riempi(r, tondo, ui.velina(0.05 * caldo * (1. - su)));
         ui.t.riempi(r, tondo, tema.scelto().alfa(su * velo));
         let (cx, cy) = (r.x + 22., r.cy());
         ui.t.anello_sottile(cx, cy, 8.5, 1.5, tema.secondario.verso(tema.accento, su).alfa(velo));
-        ui.t.cerchio(cx, cy, 4.5 * su, tema.accento.alfa(velo));
+        ui.t.cerchio(cx, cy, 4.5 * pieno, tema.accento.alfa(velo));
         let tagliato = ui.etichetta(rett(r.x + 44., r.y, zona.l - 52., r.a), nome, nota, velo);
         ui.s.nodi.last_mut().unwrap().tagliato = tagliato;
         ui.anello(k, zona.stringi(2.), tondo);
@@ -229,10 +231,13 @@ impl App {
             let r = rett(x.x - 12., y, x.l + 24., RIGA - 4.);
             let livelli: Vec<String> = s.x.iter().filter(|v| **v > 0).map(|v| numero((*v).into())).collect();
             let nota = format!("{} DPI  ·  {} Hz", livelli.join(", "), 125u32 << s.frequenza);
-            if Self::scelta(ui, idn("fonte", i), r, &Self::nome_slot(s), &nota, su && m.attivo == s.settore, lm + 24., fermo) {
+            if Self::scelta(ui, idn("fonte", i), r, &Self::nome_slot(s), &nota, su && m.attivo == s.settore, true, lm + 24., fermo) {
                 self.usa_memoria(Some(s.settore));
             }
-            if ui.pulsante(idn("modifica profilo", i), rett(r.destra() - 12. - lm, r.cy() - 16., lm, 32.), t("modifica"), Peso::Secondario, false) {
+            let apre = ui.pulsante(idn("modifica profilo", i), rett(r.destra() - 12. - lm, r.cy() - 16., lm, 32.), t("modifica"), Peso::Secondario, false);
+            // Chi ascolta deve sapere quale: a schermo lo dice la riga.
+            ui.s.nodi.last_mut().unwrap().nome = format!("{}: {}", t("modifica"), Self::nome_slot(s));
+            if apre {
                 self.fonte = Some(Fonte::Slot(s.settore));
                 self.vai(crate::app::Sezione::Sensibilita);
             }
@@ -257,10 +262,14 @@ impl App {
         }
         for (i, p) in &miei {
             let r = rett(x.x - 12., y, x.l + 24., RIGA);
-            let nota = format!("{} DPI  ·  {} Hz", numero(p.dpi as u32), numero(125 << p.rate));
-            let qui = !bordo && ora.dpi == p.dpi as u32 && i32::from(ora.frequenza) == p.rate && (!m.ha_lod || i32::from(ora.lod) == p.lod + 1);
+            let uguale = |dpi: u32, frequenza: u8, lod: u8| dpi == p.dpi as u32 && i32::from(frequenza) == p.rate && (!m.ha_lod || i32::from(lod) == p.lod + 1);
+            let qui = !bordo && uguale(ora.dpi, ora.frequenza, ora.lod);
+            // Scelto da chi usa Aero e confermato dal mouse sono due momenti: in mezzo lo si dice.
+            let vera = uguale(m.letto.x, m.letto.frequenza, m.letto.lod);
+            let valori = format!("{} DPI  ·  {} Hz", numero(p.dpi as u32), numero(125 << p.rate));
+            let nota = if qui && !vera { format!("{valori}  ·  {}", t("inAttesa")) } else { valori };
             let adatto = p.adatto(&m.id, &m.dpis, &m.frequenze) && !bordo && m.assente.is_none();
-            if Self::scelta(ui, idn("applica", *i), r, &p.name, &nota, qui, 48., !adatto) {
+            if Self::scelta(ui, idn("applica", *i), r, &p.name, &nota, qui, vera, 48., !adatto) {
                 self.chiedi(Comando::ApplicaProfilo(m.id.clone(), *i));
             }
             if ui.icona_pulsante(idn("elimina p", *i), rett(r.destra() - 12. - 32., r.cy() - 16., 32., 32.), Icona::Chiudi, &format!("{}: {}", t("elimina"), p.name), None) {
@@ -294,7 +303,7 @@ impl App {
         let mut nuovo = None;
         if miei.is_empty() {
             // Finché non si assegna nulla il gruppo non esiste ancora, ma è lì che finirà la prima scelta.
-            Self::scelta(ui, idn("software", 0), rett(x.x - 12., y, x.l + 24., 44.), t("gruppoPrimo"), "", true, 0., false);
+            Self::scelta(ui, idn("software", 0), rett(x.x - 12., y, x.l + 24., 44.), t("gruppoPrimo"), "", true, true, 0., false);
             y += 48.;
         }
         for (i, p) in miei.iter().enumerate() {
@@ -303,7 +312,7 @@ impl App {
             let rk = rett(r.destra() - 12. - 32., r.cy() - 16., 32., 32.);
             if self.rinomina.as_ref().is_some_and(|x| x.0 == p.id) {
                 self.campo_gruppo(ui, rett(r.x + 32., r.cy() - 20., rk.x - r.x - 40., 40.), p);
-            } else if Self::scelta(ui, idn("software", i), r, Self::nome_gruppo(p), &nota, Some(&p.id) == ora.as_ref(), 48., false) {
+            } else if Self::scelta(ui, idn("software", i), r, Self::nome_gruppo(p), &nota, Some(&p.id) == ora.as_ref(), true, 48., false) {
                 nuovo = Some((p.id.clone(), None));
             }
             let aperto = matches!(self.menu, Some((Menu::Gruppo(j) | Menu::GruppoProgramma(j), _)) if j == i);

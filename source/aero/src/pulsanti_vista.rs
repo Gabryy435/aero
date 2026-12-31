@@ -5,7 +5,7 @@ use crate::app::{App, Effetto, Menu, FONDO};
 use crate::componenti::Peso;
 use crate::disegno::Icona;
 use crate::gfx::{Allinea, Rett, rett};
-use crate::lingue::{c_e, errore, numero, t};
+use crate::lingue::{c_e, errore, numero, piana, quanto_somiglia, t};
 use crate::macros::{self, Azione, Categoria, Macro, Scelta};
 use crate::tema::{LIVELLI, MARGINE, Stile};
 use crate::ui::*;
@@ -281,13 +281,22 @@ impl App {
             let (tx, ty) = if accanto { (x + 68., y - 18.) } else { (x + 8., y + 20.) };
             let largo = l - MARGINE - tx;
             let p = ui.t.impagina(t("assegnazioniAttive"), Stile::Testo, Some(largo), 2);
-            let nota = t(self.macro_ferme().filter(|k| *k != "macroSpente").unwrap_or("fermaTutto"));
-            let n = ui.t.impagina(nota, Stile::Secondario, Some(largo), 5);
+            let ferme = self.macro_ferme().filter(|k| *k != "macroSpente");
+            let nota = ferme.and_then(|_| self.macro_ferme_testo()).unwrap_or_else(|| self.come_fermarle().into());
+            let n = ui.t.impagina(&nota, Stile::Secondario, Some(largo), 5);
             ui.t.disegna(&p, tx, ty, tema.testo);
             ui.t.disegna(&n, tx, ty + p.a + 1., tema.secondario);
-            ui.nodo(id("nota assegnazioni"), rett(tx, ty + p.a + 1., n.l, n.a), Ruolo::Testo, nota, Extra::default());
+            ui.nodo(id("nota assegnazioni"), rett(tx, ty + p.a + 1., n.l, n.a), Ruolo::Testo, &nota, Extra::default());
             ui.s.nodi.last_mut().unwrap().tagliato = n.tagliato || p.tagliato;
             sotto_nota = (ty - y + p.a + n.a + 18.).max(40.);
+            // Sotto il motivo, il tasto che lo toglie.
+            if let Some(testo) = ferme.and_then(|_| self.rimedio_macro()) {
+                let lp = ui.larghezza_alto(testo, 36.);
+                if ui.pulsante(id("rimedio macro"), rett(tx.min(l - MARGINE - lp), ty + p.a + n.a + 9., lp, 36.), testo, Peso::Primario, false) {
+                    self.rimedia_macro();
+                }
+                sotto_nota += 45.;
+            }
         }
         // Le macro pronte, sotto le scritte di destra: si prendono e si lasciano su un pulsante.
         if disegnato {
@@ -305,10 +314,8 @@ impl App {
         match self.archivio.assegna(&m.id, quale, s) {
             Ok(()) => {
                 // Una scelta appena fatta vale subito.
-                if attiva && m.a_bordo() {
-                    self.avvisa(ui.s.ora, errore("modalita"), true);
-                } else if attiva {
-                    self.accendi_assegnazioni();
+                if attiva {
+                    self.appena_assegnata(ui.s.ora);
                 } else {
                     self.effetti.push(Effetto::Attiva(true));
                 }
@@ -440,10 +447,10 @@ impl App {
             _ if !cerca.trim().is_empty() => {
                 v.extend(macros::azioni().iter().map(azione));
                 mie(&mut v);
-                let c = cerca.trim().to_lowercase();
-                v.retain(|x| x.1.to_lowercase().contains(&c) || x.2.to_lowercase().contains(&c));
+                let c = piana(cerca.trim());
+                v.retain(|x| piana(&x.1).contains(&c) || piana(&x.2).contains(&c));
                 // Prima i nomi che iniziano come la ricerca: "a" deve dare A, non Maiusc.
-                v.sort_by_key(|x| !x.1.to_lowercase().starts_with(&c));
+                v.sort_by_key(|x| quanto_somiglia(&piana(&x.1), &c));
             }
             Some("macro") => mie(&mut v),
             Some(p) => v.extend(macros::azioni().iter().filter(|a| a.categoria == categoria(p)).map(azione)),

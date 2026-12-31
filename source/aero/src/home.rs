@@ -6,7 +6,7 @@ use crate::disegno::Icona;
 use crate::gfx::{Allinea, Rett, rett};
 use crate::lingue::{numero, t};
 use crate::luci::Lavoro;
-use crate::motore::{Comando, MouseQ};
+use crate::motore::{Assenza, Comando, MouseQ};
 use crate::mouse::Collegamento;
 use crate::tema::{Colore, Stile, TONDO, concentrico};
 use crate::ui::*;
@@ -55,6 +55,14 @@ impl App {
             ui.t.ritaglia(rett(0., r.y - 4., l, r.a + 8.));
         }
         let mut y = (r.y + ((r.a - tot) / 2.).max(0.) * 0.9).round() - self.scorri_pagina;
+        // Se in una finestra stretta il mouse cede spazio ai suoi pulsanti lo cede anche la tastiera: i nomi restano in colonna.
+        let scheda = rett(x, y, largo, h);
+        self.largo_quadro = Self::quadro_scheda(scheda).l;
+        if !self.q.mouse.is_empty() && self.pref.layout.visibili("home").contains(&0) {
+            let a = h - 24.;
+            let pulsanti = ui.larghezza_pulsante(t("modifica")) + ui.larghezza_pulsante(t("memoria")) + 60.;
+            self.largo_quadro = self.largo_quadro.min(largo - 24. - self.largo_dati(scheda) - 24. - pulsanti - 12.).max(a.min(self.largo_quadro));
+        }
         ui.testo(x + 4., y + 4., t("collegati"), Stile::Titolo, tema.testo, Allinea::Inizio);
         y += testa;
         for chi in self.pref.layout.visibili("home") {
@@ -127,15 +135,16 @@ impl App {
         ui.cifre(id(nome) ^ 0x51f0 ^ (cy as u64), x, cy - 5., valore, Stile::Nome, c);
     }
 
+    /// Dormire e non esserci sono due cose diverse: la prima passa muovendo il mouse.
+    fn stato_mouse(m: &MouseQ) -> &'static str {
+        t(match m.assente { None => "connesso", Some(Assenza::Standby) => "aRiposo", Some(Assenza::Scollegato) => "assente" })
+    }
     fn scheda_mouse(&mut self, ui: &mut Ui, r: Rett, i: usize, m: &MouseQ) {
         let tema = ui.tema;
         let via = t(if m.collegamento == Collegamento::Cavo { "cavo" } else { "ricevitore" });
         let qui = m.assente.is_none();
-        // In una finestra stretta il disegno cede il posto ai pulsanti.
-        let mut q = Self::quadro_scheda(r);
-        let pulsanti = ui.larghezza_pulsante(t("modifica")) + ui.larghezza_pulsante(t("memoria")) + 60.;
-        q.l = q.l.min(r.l - 24. - self.largo_dati(r) - 24. - pulsanti - 12.).max(q.a.min(q.l));
-        let (q, x, y) = self.scheda(ui, r, q, via, m.nome, t(if qui { "connesso" } else { "assente" }), qui);
+        let q = rett(r.x + 12., r.y + 12., self.largo_quadro, r.a - 24.);
+        let (q, x, y) = self.scheda(ui, r, q, via, m.nome, Self::stato_mouse(m), qui);
         let s = (q.a - 20.) / 125.;
         let o = if qui { 1. } else { 0.5 };
         let scelto = self.mouse().is_some_and(|x| x.id == m.id);
@@ -205,7 +214,7 @@ impl App {
     }
 
     fn scheda_tastiera(&mut self, ui: &mut Ui, r: Rett) {
-        let q = Self::quadro_scheda(r);
+        let q = rett(r.x + 12., r.y + 12., self.largo_quadro, r.a - 24.);
         let (q, x, y) = self.scheda(ui, r, q, "ASUS, USB-C", "ROG FALCHION ACE", t("connessa"), true);
         self.tastiera_piccola(ui, q.stringi(12.));
         // Con l'elenco che scorre la scheda può essere tagliata: allora si rifà tutto.
@@ -314,7 +323,7 @@ impl App {
         let nota = |s: &str| (s.to_string(), String::new());
         let mut collegati: Righe = self.q.mouse.iter().map(|m| {
             let stato = match (m.assente, m.letto.batteria) {
-                (Some(_), _) => t("nonDisponibile").to_string(),
+                (Some(_), _) => Self::stato_mouse(m).to_string(),
                 (None, Some(b)) => format!("{b}%  ·  {} DPI", numero(m.letto.x)),
                 (None, None) => format!("{} DPI", numero(m.letto.x)),
             };

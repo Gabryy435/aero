@@ -92,10 +92,11 @@ impl Ui<'_> {
         let spento = spento || self.blocca;
         let mut nuovo = None;
         let mut presa = false;
+        // Dove sta la pillola adesso, prima che questo evento la muova.
+        let era = self.s.molle.get(&(k ^ 2)).map(|m| r.x + m.x * r.l).or(scelto.map(|i| r.x + centro(i)));
         // Conta dove stava andando, non dove si è fermato: un colpo veloce arriva più in là di un trascinamento lento.
         let sotto_mano = |ui: &Self| {
-            let tirato = (ui.s.mouse.0 - ui.s.presa.0).abs() > 8.;
-            let x = ui.s.mouse.0 + if tirato { ui.s.slancio() * 0.15 } else { 0. };
+            let x = ui.s.mouse.0 + ui.s.presa_pista.scarto + ui.s.slancio() * 0.15;
             (0..n - 1).find(|i| x - r.x < da(i + 1)).unwrap_or(n - 1)
         };
         for (i, nome) in nomi.iter().enumerate() {
@@ -103,8 +104,22 @@ impl Ui<'_> {
             let q = rett(r.x + da(i), r.y, larghi[i], r.a);
             let e = self.tocca(ki, q, ruolo, nome, Extra { scelto: Some(scelto == Some(i) || (scelto.is_none() && i == 0 && ruolo == Ruolo::Radio)), spento, ..Default::default() });
             presa |= self.s.attivo == Some(ki);
-            if e.rilascio && r.contiene(r.cx(), self.s.mouse.1) {
+            if e.premuto {
+                // Presa sulla pillola: resta attaccata nel punto in cui la si è toccata. Altrove: raggiunge la mano.
+                let manca = era.map_or(0., |c| c - self.s.mouse.0);
+                let sopra = manca.abs() <= larghi[i] / 2. && scelto == Some(i);
+                self.s.presa_pista = PresaPista { scarto: if sopra { manca } else { 0. }, ..Default::default() };
+                self.s.ferma_molla(k ^ 4, if sopra { 0. } else { manca });
+            }
+            // Chi lancia va anche un po' in diagonale: trascinando si può uscire di sopra o di sotto senza annullare.
+            let tirato = (self.s.mouse.0 - self.s.presa.0).abs() > 8.;
+            if e.rilascio && tirato && r.stringi(-40.).contiene(r.cx(), self.s.mouse.1) {
                 nuovo = Some(sotto_mano(self));
+                let v = if self.s.riduci { 0. } else { self.s.slancio().clamp(-3000., 3000.) };
+                self.s.presa_pista.lancio = (v.abs() > 200.).then_some(k);
+                if let Some(m) = self.s.molle.get_mut(&(k ^ 2)) {
+                    m.v = v / r.l;
+                }
             } else if e.clic {
                 nuovo = Some(i);
             }
@@ -123,11 +138,35 @@ impl Ui<'_> {
                 }
             }
         }
-        let meta = if presa { Some(self.teso(self.s.mouse.0, r.x + centro(0), r.x + centro(n - 1)) - r.x) } else { scelto.map(centro) };
+        // La voce nuova vale subito, anche se chi usa il selettore la fa sua un'immagine dopo: se no la pillola tornerebbe
+        // indietro per un istante.
+        let ora = self.s.ora;
+        if let Some(i) = nuovo.filter(|i| scelto != Some(*i)) {
+            self.s.presa_pista.verso = Some((k, i, ora));
+        }
+        let verso = self.s.presa_pista.verso.filter(|v| v.0 == k);
+        if verso.is_some_and(|v| scelto == Some(v.1) || ora - v.2 > 120. || v.1 >= n) {
+            self.s.presa_pista.verso = None;
+        }
+        let punta = self.s.presa_pista.verso.filter(|v| v.0 == k).map(|v| v.1).or(scelto);
+        self.s.in_moto |= punta != scelto;
+        let meta = if presa { Some(self.teso(self.s.mouse.0 + self.s.presa_pista.scarto, r.x + centro(0), r.x + centro(n - 1)) - r.x) } else { punta.map(centro) };
         let pillola = meta.map(|m| {
             // In frazioni della pista: ridimensionando la finestra la pillola non deve rincorrere.
-            let (x, v) = self.molla(k ^ 2, m / r.l, 420., 31.);
+            let x = if presa {
+                // Incollata alla mano, uno a uno. Resta solo da colmare la distanza di quando la si è presa da lontano.
+                let (manca, _) = self.molla_fine(k ^ 4, 0., 420., 41., 0.2);
+                let x = (m + manca) / r.l;
+                self.s.ferma_molla(k ^ 2, x);
+                x
+            } else {
+                // Rimbalza solo ciò che è stato lanciato; dopo un clic si posa e basta.
+                let lanciata = self.s.presa_pista.lancio == Some(k);
+                self.molla(k ^ 2, m / r.l, 420., if lanciata { 32.8 } else { 41. }).0
+            };
             let (p, _) = self.molla(k ^ 3, if presa { 1. } else { 0. }, 460., 27.);
+            // Si allunga con la velocità di chi la segue da vicino, che non ha i tremolii della mano.
+            let (_, v) = self.molla(k ^ 6, x, 900., 60.);
             let tira = (v.abs() * r.l / 2600.).min(0.28);
             let (pl, pa) = ((larga(x * r.l) + 10. * p) * (1. + tira), (r.a + 10. * p) * (1. - tira * 0.45));
             (rett(r.x + x * r.l - pl / 2., r.cy() - pa / 2., pl, pa), p)

@@ -2,6 +2,27 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.1.2-beta
+
+**Fixed**
+
+- "Record again" no longer loses the macro: if you press nothing the old one comes back, and a new recording can be undone
+- When you assign your first macro, Aero says that macros stop if you close it, and offers to keep running
+- If macros could not start you now read why, with a button to try again, instead of "Ready"
+- When the mouse is using its onboard memory, a button next to the message hands control back to Aero
+- A sleeping mouse and an unplugged one are now told apart everywhere
+- Tabs and selectors stay glued to your hand while you drag, never step back when you let go, and accept a slightly diagonal flick
+- After a pause, animations start from where they were instead of jumping ahead
+- Menus, search and layout can be opened with Narrator and other screen readers
+- Macros that press Alt + Tab, Alt + F4 or the Windows key work even while those keys are blocked for you
+- "Try again" on the keyboard page sends the choice that failed, instead of only reading the keyboard
+- With G HUB open, the Sensitivity page says that the change is waiting for it to close
+- Saved values are marked as in use only after the mouse confirms them
+- Search works without accents, and the style name you see comes first
+- Key names follow your language: Del, Entf, Suppr, Canc
+- In a small window the device names on the Home page line up again
+- Long macros no longer run past the edge of their panel
+
 ## 1.1.1-beta
 
 **Fixed**

@@ -102,6 +102,8 @@ pub struct Stato {
     pub cercato: bool,
     pub in_corso: Option<Lavoro>,
     pub errore: Option<String>,
+    /// La scelta che la tastiera non ha preso: "Riprova" rimanda questa.
+    pub fallito: Option<Lavoro>,
 }
 
 #[derive(Default)]
@@ -269,6 +271,7 @@ impl Luci {
                     st.in_corso = None;
                     if !silenzioso {
                         st.errore = esito.err();
+                        st.fallito = st.errore.as_ref().filter(|_| lavoro != Lavoro::Leggi).map(|_| lavoro);
                     }
                     let cambiato = *st != prima;
                     drop(st);

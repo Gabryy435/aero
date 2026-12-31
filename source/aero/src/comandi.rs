@@ -5,7 +5,7 @@ use crate::bozze::{Bozza, Profilo};
 use crate::componenti::Peso;
 use crate::disegno::Icona;
 use crate::gfx::{Allinea, Rett, rett};
-use crate::lingue::{NOMI, con, errore, numero, t};
+use crate::lingue::{NOMI, con, errore, numero, piana, quanto_somiglia, t};
 use crate::luci::Lavoro;
 use crate::macros::{Legame, Macro};
 use crate::motore::{Comando, Sessione};
@@ -59,6 +59,10 @@ pub enum Tolto {
     Gruppo { p: crate::macros::ProfiloSoftware, posto: usize, legami: Vec<Legame>, era_scelto: bool },
     /// Sfocatura, opacità, tono e parti senza vetro.
     Vetro(u8, u8, String, Vec<String>),
+    /// I tasti di una macro prima di registrarla di nuovo, coi tempi che si potevano rimettere.
+    Sequenza { id: String, prima: Vec<crate::macros::Passo> },
+    /// Non toglie nulla: dice, nello stesso posto, che chiudendo la finestra le macro si fermano, e offre di tenerla attiva.
+    RestaAttiva,
 }
 
 impl App {
@@ -121,7 +125,7 @@ impl App {
                 None => return,
             },
             b'N' if libero && self.mouse().is_some() => self.nuova_macro(ui),
-            b'Z' if self.tolto.is_some() && !scrive => self.rimetti(ora),
+            b'Z' if self.tolto.as_ref().is_some_and(|x| x.0 != Tolto::RestaAttiva) && !scrive => self.rimetti(ora),
             k @ (b'Z' | b'Y') if libero && !scrive && self.sezione == Sezione::Macro && !self.tastiera => {
                 if if k == b'Y' { self.archivio.puo_ripetere() } else { self.archivio.puo_annullare() } {
                     self.storia(k == b'Y', ora);
@@ -139,10 +143,10 @@ impl App {
 
     /// Il pulsante in alto: fa scoprire la scorciatoia a chi non la conosce.
     pub fn cerca_in_alto(&mut self, ui: &mut Ui, l: f32, da: f32) -> f32 {
-        let (nome, tasti) = (t("cercaMacro"), "Ctrl K");
+        let (nome, tasti) = (t("cercaMacro"), format!("{} K", t("tastoCtrl")));
         // Nelle pagine di un dispositivo lo spazio serve alle sue schede: resta solo la lente.
         let corto = self.sezione.del_mouse() || self.tastiera || (self.sezione == Sezione::Impostazioni && l < 1120.);
-        let (ln, lt) = (ui.t.largo(nome, Stile::Testo), ui.t.largo(tasti, Stile::Secondario));
+        let (ln, lt) = (ui.t.largo(nome, Stile::Testo), ui.t.largo(&tasti, Stile::Secondario));
         let largo = if corto { 36. } else { 12. + 20. + 8. + ln + 16. + lt + 16. };
         let r = rett(l - 14. - 96. - 12. - largo, 16., largo, 36.);
         let k = id("comandi");
@@ -152,14 +156,14 @@ impl App {
         let viva = gonfia(ui, "rinculo cerca", r);
         self.pillola_cerca = viva;
         self.bolla_cerca = self.bolla_cerca.muovi(ui, id("cerca bolla"), id("rinculo cerca"), aperto);
-        let q = ui.tocca(k, r, Ruolo::Pulsante, t("comandi"), Extra { valore: Some(tasti.into()), aperto: Some(aperto), ..Default::default() });
+        let q = ui.tocca(k, r, Ruolo::Pulsante, t("comandi"), Extra { valore: Some(tasti.clone()), aperto: Some(aperto), ..Default::default() });
         let caldo = ui.anima(k ^ 1, if q.sopra || aperto { 1. } else { 0. }, 100.);
         ui.corpo_comando(viva, 0.08 + 0.07 * caldo);
         let tema = ui.tema_comando(viva);
         ui.t.icona(Icona::Cerca, r.x + if corto { 8. } else { 12. }, r.y + 8., tema.secondario);
         if !corto {
             ui.t.testo(nome, r.x + 40., r.y + 8., Stile::Testo, tema.testo, Allinea::Inizio);
-            ui.t.testo(tasti, r.destra() - 16., r.y + 10., Stile::Secondario, tema.secondario, Allinea::Fine);
+            ui.t.testo(&tasti, r.destra() - 16., r.y + 10., Stile::Secondario, tema.secondario, Allinea::Fine);
         }
         ui.anello(k, r, 18.);
         if corto {
@@ -195,7 +199,7 @@ impl App {
         let mut v = vec![];
         let mut e = |cmd, nome: String, gruppo: &str, tasti: &str, qui: bool| v.push(Voce { cmd, nome, gruppo: gruppo.into(), tasti: tasti.into(), qui });
         // Anche ciò che il layout nasconde si raggiunge da qui: solo, senza una scorciatoia sua.
-        let tasto = |gruppo, i, da: usize| self.pref.layout.visibili(gruppo).iter().position(|&x| x == i).map_or(String::new(), |p| format!("Ctrl {}", p + da));
+        let tasto = |gruppo, i, da: usize| self.pref.layout.visibili(gruppo).iter().position(|&x| x == i).map_or(String::new(), |p| format!("{} {}", t("tastoCtrl"), p + da));
         for (i, (s, n, _)) in BARRA.iter().enumerate() {
             e(Cmd::Vai(*s), t(n).into(), t("vaiA"), &tasto("barra", i, 1), *s == self.sezione);
         }
@@ -204,7 +208,7 @@ impl App {
                 // Dalla pagina della tastiera Ctrl 4 apre le sue schede, non queste.
                 e(Cmd::Vai(*s), t(n).into(), t("vaiA"), &if self.tastiera { String::new() } else { tasto("schede", i, 4) }, *s == self.sezione);
             }
-            e(Cmd::NuovaMacro, t("nuovaMacro").into(), t("macro"), "Ctrl N", false);
+            e(Cmd::NuovaMacro, t("nuovaMacro").into(), t("macro"), &format!("{} N", t("tastoCtrl")), false);
         }
         if self.luci.tastiera.is_some() {
             for (i, n) in crate::tastiera_vista::SCHEDE_T.iter().enumerate() {
@@ -255,7 +259,7 @@ impl App {
         for (i, n) in NOMI.iter().enumerate() {
             e(Cmd::Lingua(i), n.to_string(), t("lingua"), "", self.pref.language == LINGUE[i]);
         }
-        let c = cerca.trim().to_lowercase();
+        let c = piana(cerca.trim());
         if !c.is_empty() {
             v.retain(|x| {
                 // Uno stile si trova con tutti e due i suoi nomi, anche con quello dell'altra modalità.
@@ -270,10 +274,11 @@ impl App {
                     Cmd::Vai(Sezione::Profili) => t("trovaProfili").into(),
                     _ => String::new(),
                 };
-                let tutto = format!("{} {} {anche}", x.nome, x.gruppo).to_lowercase();
+                let tutto = piana(&format!("{} {} {anche}", x.nome, x.gruppo));
                 c.split_whitespace().all(|p| tutto.contains(p))
             });
-            v.sort_by_key(|x| !x.nome.to_lowercase().starts_with(&c));
+            // Prima ciò che si legge: chi scrive "ice" vuole lo stile che adesso si chiama così, non quello che lo era in un'altra modalità.
+            v.sort_by_key(|x| quanto_somiglia(&piana(&x.nome), &c));
         }
         v
     }
@@ -370,7 +375,7 @@ impl App {
         let c = rett(r.x + 8., r.y + 8., largo - 16., 44.);
         ui.t.icona(Icona::Cerca, c.x + 12., c.y + 12., tema.secondario);
         let e = ui.campo(id("cerca comando"), c, &mut cerca, &Campo { nome: t("comandi"), segnaposto: t("cercaComando"), bordo_x: 42., bordo_dx: 48., massimo: 40, ..Default::default() });
-        ui.t.testo("Esc", c.destra() - 12., c.cy() - 8., Stile::Secondario, tema.secondario, Allinea::Fine);
+        ui.t.testo(t("tastoEsc"), c.destra() - 12., c.cy() - 8., Stile::Secondario, tema.secondario, Allinea::Fine);
         if e.cambiato {
             self.scorri = 0.;
         }
@@ -396,7 +401,7 @@ impl App {
                     scelta = Some(v.cmd.clone());
                 }
             } else {
-                ui.nodo(chiavi[i], rett(area.x, -999., 0., 0.), Ruolo::Voce, &v.nome, Extra::default());
+                ui.nodo(chiavi[i], rett(area.x, -999., 0., 0.), Ruolo::Voce, &v.nome, Extra { valore: Some(v.gruppo.clone()), ..Default::default() });
             }
         }
         ui.t.fine_ritaglio();
@@ -470,6 +475,20 @@ impl App {
                 }
             }
             Some(Tolto::Vetro(b, o, tono, spente)) => self.cambia_pref(|p| (p.glass_blur, p.glass_opacity, p.glass_tone, p.glass_off) = (b, o, tono, spente)),
+            Some(Tolto::Sequenza { id, prima }) => {
+                self.lascia_macro();
+                match self.archivio.cambia(|d| d.macros.iter_mut().filter(|m| m.id == id).for_each(|m| m.events.clone_from(&prima))) {
+                    Ok(()) => {
+                        (self.bozza_macro, self.pause_prima) = (None, None);
+                        self.effetti.push(Effetto::Attiva(true));
+                    }
+                    Err(e) => self.avvisa(ora, errore(&e), true),
+                }
+            }
+            Some(Tolto::RestaAttiva) => {
+                self.cambia_pref(|p| p.run_background = true);
+                self.avvisa(ora, t("restaAccesa"), false);
+            }
             None => {}
         }
     }
@@ -480,17 +499,27 @@ impl App {
         if self.tolto.as_ref().is_some_and(|x| x.1 <= ora) {
             self.tolto = None;
         }
-        let Some((cosa, fine)) = self.tolto.clone() else { return };
+        let Some((cosa, fine)) = self.tolto.clone() else {
+            // Il prossimo entrerà piano, chiunque lo chieda.
+            ui.ferma(id("tolto"), 0.);
+            return;
+        };
         let testo = match &cosa {
             Tolto::Macro { m, .. } => con("tolto", &m.name),
             Tolto::Profilo(_, p) => con("tolto", &p.name),
             Tolto::Gruppo { p, .. } => con("tolto", Self::nome_gruppo(p)),
             Tolto::Bozza { .. } => t("scartate").into(),
             Tolto::Vetro(..) => t("vetroTornato").into(),
+            Tolto::Sequenza { .. } => t("macroRifatta").into(),
+            Tolto::RestaAttiva => t("chiudendoFerme").into(),
+        };
+        let (azione, massimo) = match &cosa {
+            Tolto::RestaAttiva => (t("tienilaAttiva"), 440.),
+            _ => (t("annulla"), 260.),
         };
         let tema = ui.tema;
-        let p = ui.t.impagina(&testo, Stile::Testo, Some(260.), 1);
-        let (lt, lp) = (p.l.min(260.), ui.larghezza_alto(t("annulla"), 36.));
+        let p = ui.t.impagina(&testo, Stile::Testo, Some(massimo), 1);
+        let (lt, lp) = (p.l.min(massimo), ui.larghezza_alto(azione, 36.));
         let largo = 20. + lt + 16. + lp + 8.;
         let entra = ui.anima(id("tolto"), 1., 160.);
         let esce = ((fine - ora) / 150.).clamp(0., 1.) as f32;
@@ -501,7 +530,8 @@ impl App {
         ui.t.velo(r, o);
         ui.t.disegna(&p, r.x + 20., r.y + 14., tema.testo);
         ui.nodo(id("avviso tolto"), rett(r.x + 20., r.y + 14., lt, 20.), Ruolo::Stato, &testo, Extra::default());
-        let clic = ui.pulsante(id("rimetti"), rett(r.destra() - 8. - lp, r.y + 6., lp, 36.), t("annulla"), Peso::Secondario, false);
+        ui.s.nodi.last_mut().unwrap().tagliato = p.tagliato && matches!(cosa, Tolto::RestaAttiva | Tolto::Sequenza { .. });
+        let clic = ui.pulsante(id("rimetti"), rett(r.destra() - 8. - lp, r.y + 6., lp, 36.), azione, Peso::Secondario, false);
         ui.t.fine_velo();
         // Con il puntatore sopra, o arrivandoci con Tab, il tempo non corre.
         if (r.contiene(ui.s.mouse.0, ui.s.mouse.1) || ui.s.fuoco == Some(id("rimetti"))) && fine - ora < 2000. {

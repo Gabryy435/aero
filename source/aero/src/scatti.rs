@@ -212,6 +212,11 @@ pub fn esegui(dir: &Path, filtro: Option<&str>) -> i32 {
         scene(l / z, a / z, &quali, |nome, mut b| {
             crate::lingue::scegli(&lingua);
             b.app.pref.language.clone_from(&lingua);
+            // AERO_TEMA=1 per guardarle in un altro stile, contando da `TEMI`.
+            if let Some(i) = std::env::var("AERO_TEMA").ok().and_then(|i| i.parse::<usize>().ok()).filter(|i| *i < TEMI.len()) {
+                b.tema = i;
+                (b.app.pref.edition, b.app.pref.mode) = (TEMI[i].edizione.into(), if TEMI[i].scuro { "dark" } else { "light" }.into());
+            }
             b.t.dimensiona(l as u32, a as u32, z).unwrap();
             b.posa();
             b.t.salva_png(&dir.join(format!("{nome}.png"))).unwrap();
@@ -582,14 +587,38 @@ mod prove {
         b.posa();
         assert!(b.app.macro_volute() && b.app.macro_ferme().is_none(), "accese da sole, senza aver toccato nulla");
         let stato = |b: &Banco| b.s.nodo(id("stato macro")).unwrap().nome.clone();
-        assert!(stato(&b).starts_with("Pronta:") && stato(&b).contains("Esc"), "si dice anche come fermarle: {}", stato(&b));
+        assert!(stato(&b).starts_with("Pronta finché Aero è aperta:") && stato(&b).contains("Esc"), "si dice fino a quando e come fermarle: {}", stato(&b));
+        b.app.pref.run_background = true;
+        b.posa();
+        assert!(stato(&b).starts_with("Pronta:"), "se resta accesa non c'è un ma: {}", stato(&b));
+        // Se la scorciatoia è di un altro programma non la si promette.
+        b.app.arresto_preso = true;
+        b.posa();
+        assert!(!stato(&b).contains("Esc") && b.s.nodo(id("ferma macro")).is_some(), "{}", stato(&b));
+        b.app.arresto_preso = false;
         mouse(&mut b).assente = Some(Assenza::Standby);
         b.posa();
-        assert!(!b.app.macro_volute() && !stato(&b).contains("Pronta"));
+        assert!(!b.app.macro_volute() && stato(&b).contains("dorme"));
+        mouse(&mut b).assente = Some(Assenza::Scollegato);
+        b.posa();
+        assert!(stato(&b).contains("scollegato") && !stato(&b).contains("dorme"), "dormire e non esserci sono due cose: {}", stato(&b));
         mouse(&mut b).assente = None;
+        // Non sono partite: niente "Pronta", ma la causa e il tasto per riprovare.
+        b.app.guasto_macro = Some("GuardUnavailable".into());
+        b.posa();
+        assert!(!stato(&b).contains("Pronta") && stato(&b).contains("non sono partite") && stato(&b).contains("protezione"), "{}", stato(&b));
+        assert_eq!(b.s.nodo(id("ferma macro")).unwrap().nome, "Riprova");
+        b.app.effetti.clear();
+        b.clic(id("ferma macro"));
+        assert!(b.app.effetti.contains(&Effetto::Attiva(true)));
+        b.app.guasto_macro = None;
         mouse(&mut b).letto.modalita = 1;
         b.posa();
         assert!(!b.app.macro_volute() && stato(&b).contains("memoria"));
+        // Il rimedio sta accanto: si spegne la memoria da qui.
+        b.app.effetti.clear();
+        b.clic(id("ferma macro"));
+        assert!(matches!(comandi(&mut b)[..], [C::UsaApp(_)]) && !b.app.mouse().unwrap().a_bordo());
         mouse(&mut b).letto.modalita = 2;
         assert!(b.app.macro_volute(), "tornato il mouse, tornano anche loro");
         // Registrando si fermano, e alla fine ripartono.
@@ -600,12 +629,172 @@ mod prove {
         assert!(b.app.macro_volute() && b.app.effetti.contains(&Effetto::Attiva(true)));
         // Spente da una persona: lo si legge, col tasto per riaccenderle.
         b.app.pref.assignments_on = false;
-        b.app.bozza_macro.as_mut().unwrap().events = super::macro_piena().events;
         b.posa();
         assert!(stato(&b).contains("spente"));
         b.app.effetti.clear();
         b.clic(id("ferma macro"));
         assert!(matches!(&b.app.effetti[0], Effetto::Preferenze(p) if p.assignments_on) && b.app.effetti.contains(&Effetto::Attiva(true)));
+    }
+
+    /// "Registra di nuovo" non perde niente: se non si preme nulla torna quella di prima, se la si rifà si può ancora rimettere.
+    #[test]
+    fn registrare_di_nuovo_non_perde_la_macro() {
+        let prima = super::macro_piena().events;
+        let k = |vk| Tasto { vk, ctrl: false, maiusc: false, alt: false };
+        let salvata = |b: &Banco| b.app.archivio.doc.macros[0].events.clone();
+        // Esc, Fine, un'altra pagina, un'altra macro, la finestra che si chiude: in nessun caso resta il vuoto.
+        for modo in 0..5 {
+            let mut b = con_macro(Sezione::Macro);
+            b.posa();
+            b.clic(id("registra"));
+            assert!(b.app.registra.is_some() && b.app.bozza_macro.as_ref().unwrap().events.is_empty());
+            match modo {
+                0 => b.tasto(tasti::ESC),
+                1 => b.clic(id("registra")),
+                2 => b.app.vai(Sezione::Pulsanti),
+                3 => b.clic(id("nuova macro")),
+                _ => b.app.lascia_macro(),
+            }
+            b.posa();
+            assert_eq!(salvata(&b), prima, "modo {modo}");
+            assert!(b.app.registra.is_none() && b.app.tolto.is_none(), "modo {modo}: niente da annullare");
+        }
+        let mut b = con_macro(Sezione::Macro);
+        b.posa();
+        b.clic(id("registra"));
+        b.evento(Evento::Tasto(k(70)));
+        b.evento(Evento::Tasto(k(tasti::ESC)));
+        assert_eq!(salvata(&b).len(), 2, "F giù e su");
+        b.s.ora += 200.;
+        b.evento(Evento::Nessuno);
+        assert!(b.s.nodi.iter().any(|n| n.nome == "Macro registrata di nuovo"));
+        ctrl(&mut b, 'Z');
+        b.posa();
+        assert_eq!((salvata(&b), b.app.bozza_macro.as_ref().unwrap().events.clone()), (prima.clone(), prima));
+    }
+
+    /// Chiudendo Aero le macro si fermano: lo si dice alla prima, col tasto per tenerla attiva. Ctrl Z non lo preme per sbaglio.
+    #[test]
+    fn alla_prima_macro_si_dice_che_chiudendo_si_ferma() {
+        let mut b = con_macro(Sezione::Macro);
+        b.app.archivio.doc.bindings.clear();
+        b.posa();
+        b.app.effetti.clear();
+        b.clic(idn("assegna", 4));
+        assert!(b.s.nodi.iter().any(|n| n.nome == "Se chiudi Aero le macro si fermano"));
+        ctrl(&mut b, 'Z');
+        assert!(!b.app.effetti.iter().any(|e| matches!(e, Effetto::Preferenze(_))));
+        let mut b = con_macro(Sezione::Macro);
+        b.app.archivio.doc.bindings.clear();
+        b.posa();
+        b.clic(idn("assegna", 4));
+        b.app.effetti.clear();
+        b.clic(id("rimetti"));
+        assert!(matches!(&b.app.effetti[..], [Effetto::Preferenze(p)] if p.run_background));
+        // La seconda non lo ripete, e chi l'ha già scelto non lo legge mai.
+        b.app.messaggio = None;
+        b.clic(idn("assegna", 3));
+        assert!(b.app.tolto.is_none());
+        let mut b = con_macro(Sezione::Macro);
+        b.app.archivio.doc.bindings.clear();
+        b.app.pref.run_background = true;
+        b.posa();
+        b.clic(idn("assegna", 4));
+        assert!(b.app.tolto.is_none());
+    }
+
+    /// Un mouse che dorme e uno che non c'è si leggono diversi in ogni pagina.
+    #[test]
+    fn dormire_non_e_essere_scollegato() {
+        for (a, si, no) in [(Assenza::Standby, "A riposo", "Non collegato"), (Assenza::Scollegato, "Non collegato", "A riposo")] {
+            for (l, h) in [(1080., 720.), (880., 600.)] {
+                for s in [Sezione::Home, Sezione::Info] {
+                    let mut b = Banco::nuovo(l, h, 1.);
+                    b.app.sezione = s;
+                    b.app.luci.tastiera = Some(tastiera_di_prova());
+                    mouse(&mut b).assente = Some(a);
+                    b.posa();
+                    let c_e = |t: &str| b.s.nodi.iter().any(|n| n.nome.starts_with(t));
+                    assert!(c_e(si) && !c_e(no), "{s:?} {l}: {si}");
+                }
+            }
+        }
+    }
+
+    /// I nomi delle schede della Home cominciano sulla stessa linea, a ogni misura e in ogni lingua.
+    #[test]
+    fn i_nomi_della_home_stanno_in_colonna() {
+        for lingua in ["it", "de", "fr"] {
+            for (l, a) in [(880f32, 600f32), (1000., 640.), (1080., 720.), (1400., 900.), (1920., 1040.)] {
+                let mut b = Banco::nuovo(l, a, 1.);
+                b.app.sezione = Sezione::Home;
+                b.app.luci.tastiera = Some(tastiera_di_prova());
+                crate::lingue::scegli(lingua);
+                b.posa();
+                let x = |n: &str| b.s.nodi.iter().find(|q| q.nome == n).unwrap().r.x;
+                assert!((x("PRO X SUPERLIGHT 2") - x("ROG FALCHION ACE")).abs() < 2., "{lingua} {l}x{a}");
+            }
+        }
+        crate::lingue::scegli("it");
+    }
+
+    /// Un valore salvato è pieno solo quando il mouse lo sta usando davvero; prima si legge che è in attesa.
+    #[test]
+    fn un_valore_salvato_e_pieno_solo_se_confermato() {
+        let mut b = banco(Sezione::Profili);
+        b.app.q.profili = vec![crate::bozze::Profilo { name: "Gioco".into(), dpi: 1600, rate: 5, lod: 1, automatic: false, device_id: "superlight2:PROVA".into(), levels: None, wired: None }];
+        mouse(&mut b).sessione = Some(Sessione { dpi: 1600, frequenza: 5, lod: 2 });
+        mouse(&mut b).fase = Fase::InAttesa;
+        b.posa();
+        let k = idn("applica", 0);
+        let nota = |b: &Banco| b.s.nodo(k).unwrap().valore.clone().unwrap();
+        assert!(nota(&b).contains("In attesa") && b.s.valore(k ^ 4) == 0., "{}", nota(&b));
+        (mouse(&mut b).letto.x, mouse(&mut b).letto.y) = (1600, 1600);
+        mouse(&mut b).sessione = None;
+        b.posa();
+        assert!(!nota(&b).contains("In attesa") && b.s.valore(k ^ 4) == 1.);
+    }
+
+    /// Con G HUB aperto il motivo dell'attesa si legge in Sensibilità, a ogni misura.
+    #[test]
+    fn l_attesa_di_ghub_si_legge_in_sensibilita() {
+        for (l, a) in [(1280., 800.), (1080., 720.), (880., 600.)] {
+            let mut b = Banco::nuovo(l, a, 1.);
+            b.app.sezione = Sezione::Sensibilita;
+            b.app.q.ghub = true;
+            mouse(&mut b).sessione = Some(Sessione { dpi: 1600, frequenza: 5, lod: 2 });
+            mouse(&mut b).fase = Fase::AttesaGhub;
+            b.posa();
+            assert!(b.s.nodi.iter().any(|n| n.id != id("avviso") && n.ruolo == Ruolo::Stato && n.nome.contains("G HUB") && n.r.y > 60.), "{l}x{a}");
+        }
+    }
+
+    /// "Riprova" rimanda la scelta che la tastiera non ha preso; senza una scelta fallita rilegge.
+    #[test]
+    fn riprova_rifa_cio_che_non_e_riuscito() {
+        use crate::luci::Lavoro;
+        for fallito in [Some(Lavoro::Profilo(3)), Some(Lavoro::Salva), None] {
+            let mut b = banco(Sezione::Tastiera);
+            b.app.luci.tastiera = Some(tastiera_di_prova());
+            b.app.sezione = Sezione::Tastiera;
+            b.app.luci.errore = Some("noAck".into());
+            b.app.luci.fallito = fallito.clone();
+            b.posa();
+            b.app.effetti.clear();
+            b.clic(id("riprova tastiera"));
+            assert_eq!(b.app.effetti.first(), Some(&Effetto::Luci(fallito.unwrap_or(Lavoro::Leggi))));
+        }
+    }
+
+    /// I tasti hanno il nome che c'è scritto sulla tastiera di chi legge.
+    #[test]
+    fn i_tasti_si_chiamano_come_sulla_tastiera_di_ognuno() {
+        let nome = |v| crate::macro_vista::nome_tasto(&passo(Tipo::TastoGiu, v));
+        for (l, canc, su, ctrl) in [("it", "Canc", "Pag↑", "Ctrl S"), ("en", "Del", "PgUp", "Ctrl L"), ("de", "Entf", "Bild↑", "Strg L"), ("fr", "Suppr", "Page↑", "Ctrl G"), ("ro", "Del", "PgUp", "Ctrl S")] {
+            crate::lingue::scegli(l);
+            assert_eq!((nome(46).as_str(), nome(33).as_str(), nome(162).as_str()), (canc, su, ctrl), "{l}");
+        }
+        crate::lingue::scegli("it");
     }
 
     /// Una macro sul tasto sinistro partirebbe anche ai clic per toglierla: serve sceglierlo due volte.
@@ -764,9 +953,20 @@ mod prove {
         for (q, atteso) in [
             ("velocità puntatore", Cmd::Vai(Sezione::Sensibilita)), ("rgb", Cmd::Luci(0)), ("blocca tasto windows", Cmd::Luci(1)), ("ram", Cmd::Luci(2)), ("pioggia", Cmd::Effetto(9)),
             ("tema", Cmd::Pagina(0)), ("aggiornamenti", Cmd::Pagina(2)), ("armoury", Cmd::Trasferisci), ("disposizione", Cmd::Disposizione), ("memoria integrata", Cmd::Vai(Sezione::Profili)),
+            ("velocita puntatore", Cmd::Vai(Sezione::Sensibilita)), ("sensibilita", Cmd::Vai(Sezione::Sensibilita)),
         ] {
             assert!(primo(&b, q).contains(&atteso), "{q}: {:?}", primo(&b, q));
         }
+        // Vince il nome che si legge adesso: di sera "ice" non deve scegliere Midnight.
+        let ice = |b: &Banco| b.app.comandi("ice")[0].nome.clone();
+        b.tema = 0;
+        b.posa();
+        assert_eq!(ice(&b), "Black Ice");
+        b.tema = 1;
+        b.posa();
+        assert_eq!(ice(&b), "Ice");
+        b.tema = 0;
+        b.posa();
         // Invio senza aver scritto nulla non porta da nessuna parte.
         b.evento(Evento::Tasto(Tasto { vk: u16::from(b'K'), ctrl: true, maiusc: false, alt: false }));
         b.tasto(tasti::INVIO);
@@ -1096,6 +1296,152 @@ mod prove {
             b.evento(Evento::Su(1));
             assert_eq!(b.app.pagina_imp > 1, atteso_oltre, "passo {passo_ms} ms: pagina {}", b.app.pagina_imp);
         }
+    }
+
+    /// Un selettore vero, coi suoi posti e la sua pillola, mosso un'immagine per volta come fa la finestra.
+    struct Mano(Banco, Vec<Rett>);
+    impl Mano {
+        fn nuova() -> Self {
+            let mut b = Banco::nuovo(1240., 780., 1.);
+            (b.app.sezione, b.app.pagina_imp) = (Sezione::Impostazioni, 0);
+            b.posa();
+            let v = (0..4u64).map(|i| b.s.nodo(id("scheda imp") ^ ((i + 7) << 8)).unwrap().r).collect();
+            Self(b, v)
+        }
+        /// Il centro della pillola, in punti.
+        fn pillola(&self) -> f32 {
+            let (a, b) = (self.1[0], self.1[3]);
+            a.x + self.0.s.molle[&(id("scheda imp") ^ 2)].x * (b.destra() - a.x)
+        }
+        fn muovi(&mut self, x: f32, y: f32, ms: f64) {
+            self.0.s.ora += ms;
+            self.0.punta(x, y);
+        }
+        fn su(&mut self) {
+            self.0.evento(Evento::Su(1));
+        }
+    }
+
+    /// Mentre si trascina la pillola è incollata alla mano, nel punto in cui la si è presa.
+    #[test]
+    fn la_pillola_sta_incollata_alla_mano() {
+        let mut m = Mano::nuova();
+        let (r, y) = (m.1[0], m.1[0].cy());
+        // Presa di lato, non al centro: non salta sotto il puntatore.
+        let da = r.cx() + 9.;
+        m.muovi(da, y, 5.);
+        m.0.evento(Evento::Giu(1, false));
+        assert!((m.pillola() - r.cx()).abs() < 0.1, "presa e ferma non si muove");
+        for i in 1..=20 {
+            let x = da + i as f32 * 7.;
+            m.muovi(x, y, 5.5);
+            assert!((m.pillola() - (x - 9.)).abs() < 0.1, "passo {i}: pillola a {:.1}, mano a {:.1}", m.pillola(), x - 9.);
+        }
+    }
+
+    /// Una sosta non dà tempo da recuperare: né prima di premere, né col tasto giù prima di muoversi, né prima di lasciare.
+    #[test]
+    fn dopo_una_sosta_la_pillola_non_salta() {
+        // Premuta lontano dopo un minuto: si incammina, non ci si trova già.
+        let mut m = Mano::nuova();
+        let (qui, la, y) = (m.1[0].cx(), m.1[3].cx(), m.1[0].cy());
+        m.muovi(la, y, 60_000.);
+        m.0.evento(Evento::Giu(1, false));
+        let primo = m.pillola() - qui;
+        assert!((0. ..(la - qui) * 0.12).contains(&primo), "al primo passo ha già fatto {primo:.0} punti su {:.0}", la - qui);
+        // Scelta con un clic dopo una sosta: lo stesso.
+        let mut m = Mano::nuova();
+        m.0.s.ora += 60_000.;
+        m.0.app.pagina_imp = 3;
+        m.0.evento(Evento::Nessuno);
+        assert!(m.pillola() - qui < (la - qui) * 0.12);
+        // Trascinata in fretta, poi ferma, poi lasciata: resta dov'è, senza lancio.
+        let mut m = Mano::nuova();
+        m.muovi(qui, y, 5.);
+        m.0.evento(Evento::Giu(1, false));
+        let fine = m.1[1].destra() - 6.;
+        for i in 1..=8 {
+            m.muovi(qui + (fine - qui) * i as f32 / 8., y, 8.);
+        }
+        m.0.s.ora += 300.;
+        m.su();
+        assert_eq!(m.0.app.pagina_imp, 1);
+    }
+
+    /// Al rilascio va avanti da dove sta: mai un passo indietro verso la voce di prima.
+    #[test]
+    fn al_rilascio_la_pillola_non_torna_indietro() {
+        let mut m = Mano::nuova();
+        let (qui, y) = (m.1[0].cx(), m.1[0].cy());
+        m.muovi(qui, y, 5.);
+        m.0.evento(Evento::Giu(1, false));
+        // Si lascia appena prima del centro della terza voce, arrivando piano.
+        let fine = m.1[2].cx() - 12.;
+        for i in 1..=30 {
+            m.muovi(qui + (fine - qui) * i as f32 / 30., y, 11.);
+        }
+        m.0.s.ora += 100.;
+        let mut prima = m.pillola();
+        m.su();
+        for i in 0..60 {
+            assert!(m.pillola() >= prima - 0.05, "immagine {i}: da {prima:.2} a {:.2}", m.pillola());
+            prima = m.pillola();
+            m.0.s.ora += 11.;
+            m.0.evento(Evento::Nessuno);
+        }
+        assert!((m.pillola() - m.1[2].cx()).abs() < 1.);
+    }
+
+    /// Un lancio un po' in diagonale vale; uscire molto di sopra o di sotto annulla.
+    #[test]
+    fn un_lancio_in_diagonale_vale() {
+        for (giu, vale) in [(0., true), (30., true), (-30., true), (120., false)] {
+            let mut m = Mano::nuova();
+            let (qui, y) = (m.1[0].cx(), m.1[0].cy());
+            m.muovi(qui, y, 5.);
+            m.0.evento(Evento::Giu(1, false));
+            for i in 1..=10 {
+                let q = i as f32 / 10.;
+                m.muovi(qui + (m.1[2].cx() - qui) * q, y + giu * q, 11.);
+            }
+            m.su();
+            assert_eq!(m.0.app.pagina_imp > 0, vale, "in giù di {giu}");
+        }
+    }
+
+    /// Conta l'ultimo movimento: avanti di corsa e poi un colpo indietro riporta indietro.
+    #[test]
+    fn un_colpo_all_indietro_vale_piu_della_corsa_di_prima() {
+        let mut m = Mano::nuova();
+        let (qui, y) = (m.1[0].cx(), m.1[0].cy());
+        m.muovi(qui, y, 5.);
+        m.0.evento(Evento::Giu(1, false));
+        let lontano = m.1[2].x + 10.;
+        for i in 1..=6 {
+            m.muovi(qui + (lontano - qui) * i as f32 / 6., y, 8.);
+        }
+        assert!(m.0.s.slancio() > 500.);
+        for i in 1..=3 {
+            m.muovi(lontano - 8. * i as f32, y, 8.);
+        }
+        assert!(m.0.s.slancio() < -500., "{}", m.0.s.slancio());
+        m.su();
+        assert!(m.0.app.pagina_imp < 2, "pagina {}", m.0.app.pagina_imp);
+    }
+
+    /// Dopo un clic la pillola si posa e basta; solo un lancio può passare oltre di poco.
+    #[test]
+    fn la_pillola_rimbalza_solo_se_lanciata() {
+        let mut m = Mano::nuova();
+        m.0.app.pagina_imp = 2;
+        let meta = m.1[2].cx();
+        let mut oltre = 0f32;
+        for _ in 0..120 {
+            m.0.s.ora += 8.;
+            m.0.evento(Evento::Nessuno);
+            oltre = oltre.max(m.pillola() - meta);
+        }
+        assert!(oltre < 0.3, "{oltre}");
     }
 
     /// Premi, esci e lascia: non succede niente. Premi, esci, rientra e lascia: funziona.
@@ -2610,6 +2956,151 @@ mod prove {
         }
         assert!(v.is_empty(), "{} testi poco leggibili\n{}", v.len(), v.join("\n"));
     }
+    const PAGINE_PRINCIPALI: [&str; 11] = ["home", "informazioni", "pulsanti-assegnati", "sensibilita", "sensibilita-memoria", "macro-pronta", "macro-tempi", "profili", "impostazioni", "impostazioni-vetro", "tastiera"];
+
+    /// Ogni comando che si raggiunge col Tab mostra dove si è: attorno a lui cambia qualcosa, e in modo che si veda.
+    #[test]
+    fn il_focus_si_vede_su_ogni_comando() {
+        let filo = |scuro: bool| std::thread::spawn(move || {
+            let _turno = Turno::prendi();
+            let mut male = vec![];
+            super::scene(1240., 780., &PAGINE_PRINCIPALI, |scena, mut b| {
+                b.tema = TEMI.iter().position(|t| t.edizione == "Carbon" && t.scuro == scuro).unwrap();
+                // Ciò che si muove da solo cambierebbe i punti anche senza focus.
+                b.s.riduci = true;
+                b.posa();
+                b.s.fuoco = None;
+                b.posa();
+                let (l, a, fermo) = b.t.pixel().unwrap();
+                let mut visti = std::collections::HashSet::new();
+                for _ in 0..90 {
+                    b.s.fuoco_avanti(false);
+                    let Some(k) = b.s.fuoco else { break };
+                    if !visti.insert(k) { break }
+                    // Due immagini: la prima può far scorrere la pagina, e allora il confronto non varrebbe.
+                    let scorri = b.app.scorri_pagina;
+                    b.posa();
+                    let Some(n) = b.s.nodo(k).cloned() else { continue };
+                    if b.app.scorri_pagina != scorri {
+                        b.s.fuoco = None;
+                        b.app.scorri_pagina = scorri;
+                        b.posa();
+                        b.s.fuoco = Some(k);
+                        continue;
+                    }
+                    let (_, _, ora) = b.t.pixel().unwrap();
+                    let q = n.r.stringi(-8.);
+                    let mut cambiati = 0;
+                    for y in q.y.max(0.) as u32..(q.basso() as u32).min(a) {
+                        for x in q.x.max(0.) as u32..(q.destra() as u32).min(l) {
+                            let p = ((y * l + x) * 4) as usize;
+                            cambiati += u32::from((0..3).any(|i| fermo[p + i].abs_diff(ora[p + i]) > 40));
+                        }
+                    }
+                    // Un filo di un punto attorno al comando più piccolo ne accende già più di cento.
+                    if cambiati < 60 {
+                        male.push(format!("{scena} scuro={scuro}: {} ({:?}), {cambiati} punti", n.nome, n.ruolo));
+                    }
+                }
+            });
+            male
+        });
+        let v: Vec<String> = [true, false].map(filo).into_iter().flat_map(|f| f.join().unwrap()).collect();
+        assert!(v.is_empty(), "{} comandi senza focus visibile\n{}", v.len(), v.join("\n"));
+    }
+
+    /// Chi ascolta invece di guardare: ogni comando ha un nome, e due comandi diversi della stessa pagina non hanno lo stesso.
+    #[test]
+    fn ogni_comando_ha_un_nome_da_leggere() {
+        let _turno = Turno::prendi();
+        SOLO_MISURE.set(true);
+        let mut male = vec![];
+        super::scene(1240., 780., &[], |scena, b| {
+            let minimo = if b.s.modale { 2 } else { 0 };
+            let mut visti = std::collections::HashMap::new();
+            for n in b.s.nodi.iter().filter(|n| n.strato >= minimo && !matches!(n.ruolo, Ruolo::Testo | Ruolo::Titolo | Ruolo::Stato | Ruolo::Zona)) {
+                if n.nome.trim().is_empty() {
+                    male.push(format!("{scena}: {:?} senza nome a {:.0},{:.0}", n.ruolo, n.r.x, n.r.y));
+                } else if !n.spento && let Some(altro) = visti.insert((n.nome.clone(), format!("{:?}", n.ruolo), n.valore.clone()), n.id) && altro != n.id {
+                    male.push(format!("{scena}: due \"{}\" ({:?})", n.nome, n.ruolo));
+                }
+            }
+        });
+        SOLO_MISURE.set(false);
+        male.sort();
+        male.dedup();
+        assert!(male.is_empty(), "{}\n{}", male.len(), male.join("\n"));
+    }
+
+    /// Col contrasto elevato di Windows ogni testo si legge almeno sette a uno.
+    #[test]
+    fn col_contrasto_elevato_si_legge_tutto() {
+        let _turno = Turno::prendi();
+        let mut male = vec![];
+        super::scene(1240., 780., &PAGINE_PRINCIPALI, |scena, mut b| {
+            (b.contrasto, b.t.vetro, b.app.vetro_no, b.t.senza_testo) = (true, false, true, true);
+            b.posa();
+            let (l, a, px) = b.t.pixel().unwrap();
+            for (r, c) in b.t.scritti.borrow().iter().filter(|x| x.1.0[3] >= 0.95) {
+                let mut q = vec![];
+                for y in (r.y.max(0.) as u32..(r.basso() as u32).min(a)).step_by(2) {
+                    for x in (r.x.max(0.) as u32..(r.destra() as u32).min(l)).step_by(2) {
+                        let p = ((y * l + x) * 4) as usize;
+                        q.push(c.contrasto(crate::tema::Colore([px[p + 2], px[p + 1], px[p], 255].map(|v| f32::from(v) / 255.))));
+                    }
+                }
+                q.sort_by(f32::total_cmp);
+                if let Some(k) = q.get(q.len() / 20).filter(|k| **k < 7.) {
+                    male.push(format!("{scena}: {k:.1} a {:.0},{:.0}", r.x, r.y));
+                }
+            }
+        });
+        assert!(male.is_empty(), "{}\n{}", male.len(), male.join("\n"));
+    }
+
+    /// Nomi lunghissimi, elenchi pieni, numeri al massimo e niente di niente: nessun comando finisce fuori posto o sotto un altro.
+    #[test]
+    fn regge_i_dati_peggiori() {
+        let filo = |lingua: &'static str| std::thread::spawn(move || {
+            let _turno = Turno::prendi();
+            SOLO_MISURE.set(true);
+            let mut male = vec![];
+            let lungo = "Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichenhalter";
+            for (l, a) in [(880f32, 600f32), (1240., 780.), (1920., 1040.)] {
+                for (caso, quante) in [("lunghi", 3usize), ("tanti", 60), ("vuoto", 0)] {
+                    for s in [Sezione::Home, Sezione::Pulsanti, Sezione::Sensibilita, Sezione::Macro, Sezione::Profili, Sezione::Info] {
+                        let mut b = Banco::nuovo(l, a, 1.);
+                        b.solo_misure = true;
+                        crate::lingue::scegli(lingua);
+                        let io = b.app.mouse().unwrap().id.clone();
+                        let d = &mut b.app.archivio.doc;
+                        d.macros = (0..quante).map(|i| Macro { id: format!("m{i}"), name: format!("{i} {lungo}").chars().take(64).collect(), events: super::macro_piena().events.repeat(if caso == "tanti" { 12 } else { 1 }), ..super::macro_piena() }).collect();
+                        d.profiles = (0..quante.min(20)).map(|i| crate::macros::ProfiloSoftware { device_id: io.clone(), id: format!("g{i}"), name: format!("{i} {lungo}").chars().take(64).collect(), program: Some(crate::macros::Programma { file: format!("{i}.exe"), name: lungo.into() }) }).collect();
+                        if quante > 0 {
+                            d.active_profiles.insert(io.clone(), "g0".into());
+                            d.bindings = crate::macros::PULSANTI.iter().map(|p| crate::macros::Legame { device_id: io.clone(), profile: "g0".into(), button: p.to_string(), macro_id: "m0".into() }).collect();
+                        }
+                        b.app.q.profili = (0..quante).map(|i| crate::bozze::Profilo { name: format!("{i} {lungo}").chars().take(60).collect(), dpi: 44000, rate: 6, lod: 1, automatic: false, device_id: io.clone(), levels: None, wired: None }).collect();
+                        let m = &mut b.app.q.mouse[0];
+                        (m.letto.x, m.letto.y, m.letto.frequenza, m.letto.batteria) = (44000, 44000, 6, Some(if caso == "vuoto" { 0 } else { 100 }));
+                        m.livelli.dpi = [44000; 5];
+                        b.app.sezione = s;
+                        b.posa();
+                        // Un nome scritto da una persona può finire coi puntini: tutto il resto no.
+                        for n in &mut b.s.nodi {
+                            n.tagliato &= !n.nome.contains("Donau") && !n.valore.as_ref().is_some_and(|v| v.contains("Donau"));
+                        }
+                        male.extend(controlla(&b.s, &b.t).into_iter().map(|d| format!("{lingua} {l}x{a} {caso} {s:?}: {d}")));
+                    }
+                }
+            }
+            male
+        });
+        let mut v: Vec<String> = ["it", "de"].map(filo).into_iter().flat_map(|f| f.join().unwrap()).collect();
+        v.dedup();
+        assert!(v.is_empty(), "{} difetti\n{}", v.len(), v.join("\n"));
+    }
+
     /// Metà dei temi per prova: con il PC occupato ognuna finisce comunque in fretta.
     fn contrasto(temi: std::ops::Range<usize>) {
         let fili: Vec<_> = temi.map(|i| std::thread::spawn(move || {
@@ -3095,6 +3586,40 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
         m.livelli.stage = 2;
         (m.sessione, m.fase) = (Some(Sessione { dpi: 1600, frequenza: 6, lod: 2 }), Fase::Fallita("frequenzaRifiutata".into()));
     });
+    con("sensibilita-ghub", &|b| {
+        b.app.sezione = Sezione::Sensibilita;
+        b.app.q.ghub = true;
+        let m = b.app.mouse_mut().unwrap();
+        (m.sessione, m.fase) = (Some(Sessione { dpi: 1600, frequenza: 5, lod: 2 }), Fase::AttesaGhub);
+    });
+    con("home-a-riposo", &|b| {
+        b.app.luci.tastiera = Some(tastiera_di_prova());
+        b.app.sezione = Sezione::Home;
+        b.app.q.mouse[0].assente = Some(Assenza::Standby);
+    });
+    // I quattro motivi per cui una macro assegnata non parte, e i due avvisi con un rimedio.
+    for (nome, sezione, caso) in [("macro-guasta", Sezione::Macro, 0), ("macro-memoria", Sezione::Macro, 1), ("macro-scollegata", Sezione::Macro, 2), ("macro-arresto", Sezione::Macro, 3), ("macro-sfondo", Sezione::Macro, 4),
+        ("pulsanti-guasti", Sezione::Pulsanti, 0), ("pulsanti-memoria", Sezione::Pulsanti, 1), ("pulsanti-arresto", Sezione::Pulsanti, 3), ("pulsanti-sfondo", Sezione::Pulsanti, 4)] {
+        con(nome, &|b| {
+            let mouse = b.app.mouse().unwrap().id.clone();
+            let chi = b.app.archivio.doc.macros[0].id.clone();
+            let d = &mut b.app.archivio.doc;
+            d.profiles.push(crate::macros::ProfiloSoftware { device_id: mouse.clone(), id: "g0".into(), name: "Default".into(), program: None });
+            d.active_profiles.insert(mouse.clone(), "g0".into());
+            d.bindings.push(crate::macros::Legame { device_id: mouse, profile: "g0".into(), button: "forward".into(), macro_id: chi });
+            b.app.sezione = sezione;
+            match caso {
+                0 => b.app.guasto_macro = Some("InputRejected".into()),
+                1 => b.app.q.mouse[0].letto.modalita = 1,
+                2 => b.app.q.mouse[0].assente = Some(Assenza::Scollegato),
+                3 => b.app.arresto_preso = true,
+                _ => {}
+            }
+            if caso == 4 {
+                b.app.tolto = Some((crate::comandi::Tolto::RestaAttiva, f64::INFINITY));
+            }
+        });
+    }
     for (nome, sezione, accese) in [("pulsanti-assegnati", Sezione::Pulsanti, true), ("macro-pronta", Sezione::Macro, true), ("macro-spenta", Sezione::Macro, false)] {
         con(nome, &|b| {
             let mouse = b.app.mouse().unwrap().id.clone();

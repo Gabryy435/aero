@@ -145,7 +145,14 @@ impl App {
         let basso = r.a < 360.;
         let testa = if basso { 44. } else { 78. };
         ui.testo(r.x + 24., r.y + if basso { 14. } else { 20. }, t("velocita"), Stile::Titolo, tema.testo, Allinea::Inizio);
-        if !basso {
+        // Con G HUB aperto la scelta resta in attesa: lo si legge qui, dove la si è appena fatta.
+        let ferma = m.fase == Fase::AttesaGhub && m.sessione.is_some() && self.fonte_ora(m) == Fonte::App;
+        if ferma {
+            let (y, largo) = (r.y + if basso { 17. } else { 46. }, r.l - 48. - if basso { ui.t.largo(t("velocita"), Stile::Titolo) + 24. } else { 0. });
+            let k = if ui.t.largo(t("ghubAttesa"), Stile::Secondario) <= largo { "ghubAttesa" } else { "ghubAttesaCorto" };
+            ui.testo(if basso { r.destra() - 24. } else { r.x + 24. }, y, t(k), Stile::Secondario, tema.ambra, if basso { Allinea::Fine } else { Allinea::Inizio });
+            ui.s.nodi.last_mut().unwrap().ruolo = Ruolo::Stato;
+        } else if !basso {
             let nota = if in_uso.is_none() && m.assente.is_none() { con("altroValore", numero(m.letto.x)) } else { t("velocitaNota").to_string() };
             ui.testo(r.x + 24., r.y + 46., &nota, Stile::Secondario, tema.secondario, Allinea::Inizio);
         }
@@ -229,7 +236,7 @@ impl App {
             let puntini = matches!(self.menu, Some((Menu::Livello(j), r)) if j == i && r.l > 0.);
             let vedo = ui.anima(kp ^ 9, f32::from(puntini || q.contiene(su.0, su.1) || (ui.s.fuoco_visibile && ui.s.fuoco == Some(kp))), 120.);
             ui.t.velo(rp, vedo);
-            if ui.icona_pulsante(kp, rp, crate::disegno::Icona::Punti, t("altreAzioni"), Some(puntini)) {
+            if ui.icona_pulsante(kp, rp, crate::disegno::Icona::Punti, &con("altro", i + 1), Some(puntini)) {
                 self.apri_menu(ui, Menu::Livello(i), rp, None);
             }
             ui.t.fine_velo();

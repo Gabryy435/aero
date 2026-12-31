@@ -11,7 +11,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::*;
 
 pub const GUARDIA: &str = "--macro-guard";
-const SEGNO: usize = 0xa3e0;
+/// Il segno sui tasti e sui clic mandati da Aero: serve a riconoscerli quando tornano indietro.
+pub const SEGNO: usize = 0xa3e0;
 pub const ARRESTO: i32 = 0xa30e;
 
 fn invia(clic: bool, v: i32, giu: bool) -> Result<(), String> {

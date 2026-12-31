@@ -472,6 +472,7 @@ impl crate::app::App {
                 Stato::Cambiato => (nomi[2], Some(Icona::Tieni), Peso::Nuovo),
             };
             let clic = ui.pulsante_con(idn("trasferisci", i), crate::gfx::rett(q.destra() - lp, q.cy() - 20., lp, 40.), nome, icona, peso, !c_e);
+            ui.s.nodi.last_mut().unwrap().nome = format!("{nome}: {}", t(["daGhub", "daArmoury"][i]));
             let nota = if !c_e { "nonTrovato".into() } else if stato == Stato::Cambiato { "cambiatoLi".into() } else { format!("{k}Nota") };
             let tagliato = ui.etichetta(crate::gfx::rett(q.x, q.y, q.l - lp - 16., q.a), t(k), t(&nota), if c_e { 1. } else { 0.55 });
             ui.s.nodi.last_mut().unwrap().tagliato |= tagliato;

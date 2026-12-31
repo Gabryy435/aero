@@ -57,6 +57,11 @@ fn nodo(n: &Nodo, scala: f64) -> Node {
             Ruolo::Campo => a.add_action(Action::SetValue),
             _ => a.add_action(Action::Click),
         }
+        // Chi apre un menu per i lettori di schermo si espande, non si preme: senza queste due non si aprirebbe mai.
+        if n.aperto.is_some() {
+            a.add_action(Action::Expand);
+            a.add_action(Action::Collapse);
+        }
     }
     a
 }
@@ -93,7 +98,7 @@ pub struct Mani(pub Sender<(Id, Azione)>, pub Box<dyn Fn() + Send>);
 impl ActionHandler for Mani {
     fn do_action(&mut self, r: ActionRequest) {
         let a = match (r.action, r.data) {
-            (Action::Click, _) => Azione::Clic,
+            (Action::Click | Action::Expand | Action::Collapse, _) => Azione::Clic,
             (Action::Focus, _) => Azione::Fuoco,
             (Action::Increment, _) => Azione::Piu,
             (Action::Decrement, _) => Azione::Meno,
@@ -108,4 +113,25 @@ impl ActionHandler for Mani {
 /// Dal nodo dell'albero all'elemento disegnato.
 pub fn evento(s: &Stato, k: u64, a: Azione) -> Option<Evento> {
     s.nodi.iter().find(|n| n.id | 2 == k).map(|n| Evento::Azione(n.id, a))
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    use accesskit::NodeId;
+    /// Un menu si apre anche da un lettore di schermo: il comando dice che si può espandere, e la richiesta arriva come un clic.
+    #[test]
+    fn un_menu_si_apre_dal_lettore_di_schermo() {
+        let n = Nodo { id: 40, r: crate::gfx::rett(0., 0., 10., 10.), ruolo: Ruolo::Pulsante, nome: "Cerca".into(), valore: None, numero: None, scelto: None, aperto: Some(false), spento: false, strato: 0, tagliato: false };
+        let a = nodo(&n, 1.);
+        assert!(a.supports_action(Action::Expand) && a.supports_action(Action::Collapse));
+        assert!(!nodo(&Nodo { aperto: None, ..n.clone() }, 1.).supports_action(Action::Expand));
+        assert!(!nodo(&Nodo { spento: true, ..n }, 1.).supports_action(Action::Expand));
+        let (da, a) = std::sync::mpsc::channel();
+        let mut m = Mani(da, Box::new(|| {}));
+        for azione in [Action::Click, Action::Expand, Action::Collapse] {
+            m.do_action(ActionRequest { action: azione, target_tree: TreeId::ROOT, target_node: NodeId(42), data: None });
+            assert_eq!(a.try_recv(), Ok((42, Azione::Clic)));
+        }
+    }
 }
