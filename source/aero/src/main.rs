@@ -33,6 +33,7 @@ mod luci;
 mod macro_vista;
 mod macros;
 mod memoria;
+mod metronomo;
 mod menu;
 mod motore;
 mod mouse;
@@ -84,7 +85,7 @@ fn main() {
     if let Some(v) = dopo("--qa-testo").filter(|_| sola).and_then(|v| v.to_string_lossy().parse::<f32>().ok()) {
         let _ = sistema::TESTO_DI_PROVA.set((v / 100.).clamp(1., 2.25));
     }
-    let a = finestra::Avvio { dati, verticale: ha("--portrait-monitor"), sola_lettura: sola || foto.is_some(), tastiera_viva: ha("--qa-tastiera"), separata: sola || foto.is_some(), all_accesso: ha("--startup"), foto };
+    let a = finestra::Avvio { tempi: dopo("--qa-tempi").filter(|_| sola).map(|f| (f, vec![])), dati, verticale: ha("--portrait-monitor"), sola_lettura: sola || foto.is_some(), tastiera_viva: ha("--qa-tastiera"), separata: sola || foto.is_some(), all_accesso: ha("--startup"), foto };
     match finestra::apri(a) {
         Ok(c) => std::process::exit(c),
         Err(e) => errore_grave(&e),

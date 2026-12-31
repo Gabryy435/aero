@@ -99,6 +99,9 @@ mod macro_vista;
 #[path = "../macros.rs"]
 #[allow(dead_code)]
 mod macros;
+#[path = "../metronomo.rs"]
+#[allow(dead_code)]
+mod metronomo;
 #[path = "../memoria.rs"]
 #[allow(dead_code)]
 mod memoria;

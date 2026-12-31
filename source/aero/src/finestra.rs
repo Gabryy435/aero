@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -45,9 +45,9 @@ static DA_AVVISARE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIs
 const T_CERCA: usize = 1;
 const T_SVEGLIA: usize = 2;
 const T_LUCI: usize = 3;
-const T_DERIVA: usize = 4;
 const T_SCALDA: usize = 5;
 pub struct Avvio {
+    pub tempi: Option<(PathBuf, Vec<(f64, u32, f64, bool)>)>,
     pub dati: PathBuf,
     pub verticale: bool,
     pub sola_lettura: bool,
@@ -66,8 +66,11 @@ struct Finestra {
     hwnd: HWND,
     tela: Option<Tela>,
     /// Ogni quanti millisecondi si ridisegna lo sfondo in movimento; zero quando è fermo.
-    muove: u32,
-    da_muovere: u32,
+    /// Lo sfondo si sta muovendo.
+    muove: bool,
+    metronomo: Option<crate::metronomo::Metronomo>,
+    /// Solo nelle prove: quando è uscita ogni immagine, a che passo dello schermo, quanto è costata, e se era in movimento.
+    tempi: Option<(PathBuf, Vec<(f64, u32, f64, bool)>)>,
     /// Immagini al secondo dello schermo, e quante volte si è rifatta la sola tastiera.
     hz: u32,
     giri: u32,
@@ -186,7 +189,7 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
         let nascosta = a.all_accesso && pref.start_minimized && !a.verticale && a.foto.is_none();
         let nel_vassoio = nascosta && pref.minimize_tray;
         let mut f = Finestra {
-            hwnd, tela: None, muove: 0, da_muovere: 0, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, macro_guasto: false, prova: None, dati: a.dati, isolata: a.separata || a.verticale || a.sola_lettura,
+            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, macro_guasto: false, prova: None, dati: a.dati, isolata: a.separata || a.verticale || a.sola_lettura,
             chiude: false, vassoio: false, segue: false, testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
         };
         if !f.isolata {
@@ -213,6 +216,7 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
         if !(a.separata || a.verticale || a.sola_lettura) {
             let _ = windows::Win32::UI::Accessibility::SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(cambia_davanti), 0, 0, WINEVENT_OUTOFCONTEXT);
         }
+        con(|f| f.leggi_hz());
         SetTimer(Some(hwnd), T_LUCI, 30_000, None);
         SetTimer(Some(hwnd), T_SCALDA, 250, None);
         if !nel_vassoio {
@@ -234,6 +238,10 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
             f.prova = None;
             f.luci.chiudi();
             f.mouse.chiudi();
+            if let Some((dove, v)) = f.tempi.take() {
+                let righe: Vec<String> = v.iter().map(|(t, p, c, m)| format!("{t:.3} {p} {c:.3} {}", u8::from(*m))).collect();
+                let _ = std::fs::write(dove, format!("{} 0 0 0\n{}", f.hz, righe.join("\n")));
+            }
             // La versione scaricata prende il posto di questa solo adesso, a lavoro finito.
             let pronta = match &*f.aggiorna.lock().unwrap() {
                 crate::aggiorna::Stato::Pronta(n) => Some(n.clone()),
@@ -255,15 +263,20 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
 }
 
 /// Ogni quanto si rifà ciò che si muove da solo: sessanta immagini al secondo, regolari.
-const PASSO_ANIMA: Duration = Duration::from_micros(16_667);
+/// L'ora da mostrare, dopo `prima`, quando l'orologio segna `vera`: se è passato all'incirca un numero intero di passi
+/// dello schermo si avanza di quei passi esatti, riprendendo piano il ritardo; altrimenti vale l'orologio.
+fn a_tempo(prima: f64, vera: f64, passo: f64) -> f64 {
+    let passati = (vera - prima) / passo;
+    let n = passati.round();
+    if (1. ..=6.).contains(&n) && (passati - n).abs() < 0.45 { prima + n * passo + (passati - n) * passo * 0.08 } else { vera.max(prima) }
+}
 
 /// Fermi finché non arriva un messaggio. Mentre qualcosa si muove si va al ritmo giusto e non un'immagine di più:
 /// su uno schermo da 144 Hz o più ne basta una ogni due, tranne quando la mano sta trascinando.
 fn ciclo() -> i32 {
-    use windows::Win32::System::Threading::{CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimer, TIMER_ALL_ACCESS};
-    let sveglia = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }.ok();
+    let metronomo = con(|f| f.metronomo.as_ref().map(crate::metronomo::Metronomo::segnale)).flatten();
     let mut m = MSG::default();
-    let mut prossima = Instant::now();
+    let mut andava = false;
     loop {
         unsafe {
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
@@ -274,27 +287,28 @@ fn ciclo() -> i32 {
                 DispatchMessageW(&m);
             }
         }
-        let (moto, anima, passo) = con(|f| f.ritmo()).unwrap_or((false, false, Duration::ZERO));
+        let (moto, anima) = con(|f| {
+            let r = f.ritmo();
+            let n = if r.0 || r.1 { f.battito() } else { 0 };
+            if let Some(m) = &f.metronomo { m.vai(n) }
+            r
+        }).unwrap_or((false, false));
         if !moto && !anima {
+            andava = false;
             unsafe { let _ = WaitMessage(); }
             continue;
         }
-        let ora = Instant::now();
-        if prossima > ora + Duration::from_micros(300) {
-            // Un messaggio, per esempio il mouse, interrompe l'attesa.
-            let manca = prossima - ora;
-            unsafe {
-                match &sveglia {
-                    Some(t) => {
-                        let _ = SetWaitableTimer(*t, &-(manca.as_nanos() as i64 / 100), 0, None, None, false);
-                        MsgWaitForMultipleObjectsEx(Some(&[*t]), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-                    }
-                    None => { MsgWaitForMultipleObjectsEx(None, manca.as_millis().max(1) as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE); }
-                }
+        // La prima immagine parte subito, le altre quando lo schermo torna. Un messaggio, per esempio il mouse, interrompe
+        // l'attesa ma non la salta: una sola immagine per battito.
+        if std::mem::replace(&mut andava, true) {
+            let r = unsafe { match metronomo {
+                Some(h) => MsgWaitForMultipleObjectsEx(Some(&[h]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE),
+                None => { std::thread::sleep(Duration::from_millis(16)); WAIT_OBJECT_0 }
+            } };
+            if r.0 == 1 && metronomo.is_some() {
+                continue;
             }
-            continue;
         }
-        prossima = (prossima + passo).max(ora);
         if moto || !con(|f| f.leggero()).unwrap_or(true) {
             con(|f| f.fotogramma(Evento::Nessuno));
             esegui_effetti();
@@ -464,7 +478,8 @@ impl Finestra {
         if self.tela.is_none() {
             return;
         }
-        self.s.ora = crate::luci::orologio() * 1000.;
+        self.batti();
+        let inizio = crate::luci::orologio() * 1000.;
         let tema = self.tema();
         if e != Evento::Nessuno {
             self.passata(tema, e, true);
@@ -480,29 +495,55 @@ impl Finestra {
             self.s.in_moto = true;
         }
         self.sveglia();
+        if let Some((_, v)) = &mut self.tempi {
+            let ora = crate::luci::orologio() * 1000.;
+            v.push((ora, self.metronomo.as_ref().map_or(0, |m| m.passi()), ora - inizio, self.s.in_moto));
+        }
         let (scala, s) = (self.scala(), &self.s);
         let nuovi = self.lettori.as_mut().and_then(|a| a.update_if_active(|| accesso::albero(s, scala)));
         self.annunci.extend(nuovi);
     }
 
-    /// Se c'è da ridisegnare, se basta ciò che si muove da solo, e ogni quanto.
-    fn ritmo(&self) -> (bool, bool, Duration) {
+    /// Se c'è da ridisegnare, o se basta ciò che si muove da solo.
+    fn ritmo(&self) -> (bool, bool) {
         unsafe {
             if self.tela.is_none() || !IsWindowVisible(self.hwnd).as_bool() || IsIconic(self.hwnd).as_bool() {
-                return (false, false, Duration::ZERO);
+                return (false, false);
             }
-            if self.s.in_moto {
-                let passo = if self.s.attivo.is_some() || self.hz < 140 { Duration::ZERO } else { Duration::from_secs_f64(2. / f64::from(self.hz)) };
-                return (true, false, passo);
+            if self.s.in_moto || self.muove {
+                return (true, false);
             }
             let davanti = GetForegroundWindow();
-            (false, self.app.anima_pagina && !self.s.riduci && (davanti == self.hwnd || !altra_a_tutto_schermo(davanti)), PASSO_ANIMA)
+            (false, self.app.anima_pagina && !self.s.riduci && (davanti == self.hwnd || !altra_a_tutto_schermo(davanti)))
+        }
+    }
+    /// Ogni quanti passi dello schermo si cambia immagine. Lo decide lo schermo stesso, non un orologio a parte: due
+    /// orologi che non vanno a tempo fanno durare un'immagine più dell'altra, e il movimento sembra a scatti anche se
+    /// le immagini al secondo sono tante. Chi trascina vede ogni passo; il resto va fra 60 e 120 al secondo.
+    fn battito(&self) -> u32 {
+        if self.s.attivo.is_some() { return 1 }
+        // La goccia dei menu è il disegno più pesante: a sessanta ci sta sempre, e non cambia ritmo a metà.
+        let goccia = self.app.menu.is_some() || self.app.uscita.is_some() || self.app.pannello.is_some() || self.app.bolla_pannello.si_vede();
+        let meta = if self.s.in_moto && !goccia { 90. } else { 60. };
+        ((self.hz as f32 / meta).round() as u32).clamp(1, 4)
+    }
+    /// L'istante di questa immagine. In movimento cade sempre su un passo intero dello schermo: chi disegna può partire un
+    /// millisecondo prima o dopo, ma ciò che si muove avanza ogni volta della stessa misura.
+    fn batti(&mut self) {
+        let vera = crate::luci::orologio() * 1000.;
+        let passo = 1000. / f64::from(self.hz.max(30));
+        let prima = self.s.ora;
+        self.s.ora = a_tempo(prima, vera, passo);
+        if self.muove && let Some(t) = &mut self.tela {
+            // Dopo una sosta riprende da dov'era, non da dove sarebbe arrivato.
+            t.deriva += ((self.s.ora - prima) as f32 / 1000.).min(0.1);
         }
     }
     /// Rifà solo la tastiera e le miniature. Falso se serve un'immagine intera.
     fn leggero(&mut self) -> bool {
+        if self.tela.is_none() { return true }
+        self.batti();
         let Some(t) = &mut self.tela else { return true };
-        self.s.ora = crate::luci::orologio() * 1000.;
         self.giri = self.giri.wrapping_add(1);
         self.app.leggero(t, &mut self.s, self.giri.is_multiple_of(2)).unwrap_or(false)
     }
@@ -514,6 +555,9 @@ impl Finestra {
             let mut d = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
             if GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &raw mut i.monitorInfo).as_bool() && EnumDisplaySettingsW(PCWSTR(i.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut d).as_bool() {
                 self.hz = d.dmDisplayFrequency;
+                if let Some(m) = &self.metronomo {
+                    m.dove(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST).0 as isize, self.hz);
+                }
             }
         }
     }
@@ -568,17 +612,7 @@ impl Finestra {
         let quando = self.app.messaggio.as_ref().map(|m| m.2).into_iter().chain(self.app.tolto.as_ref().map(|x| x.1 - 150.)).reduce(f64::min);
         // Lo sfondo si muove solo mentre Aero è in primo piano.
         let p = &self.app.pref;
-        let muove = if self.s.riduci || !p.moving_background || unsafe { GetForegroundWindow() } != self.hwnd { 0 } else { self.passo_sfondo() };
-        if muove != self.muove {
-            self.muove = muove;
-            unsafe {
-                if muove > 0 {
-                    SetTimer(Some(self.hwnd), T_DERIVA, muove, None);
-                } else {
-                    let _ = KillTimer(Some(self.hwnd), T_DERIVA);
-                }
-            }
-        }
+        self.muove = !self.s.riduci && p.moving_background && p.sfondo(&p.edition).si_muove() && unsafe { GetForegroundWindow() } == self.hwnd;
         unsafe {
             match quando {
                 Some(q) => {
@@ -675,7 +709,9 @@ impl Finestra {
         let (Some(file), Some(mouse)) = (sistema::programma_davanti(), self.app.mouse().map(|m| m.id.clone())) else { return };
         if self.app.archivio.davanti(&mouse, &file) {
             // Una macro che si ripete non deve continuare nel gruppo di un altro gioco.
-            self.spegni_macro();
+            if let Some((e, _)) = &self.macro_ {
+                e.ferma();
+            }
             self.allinea_macro();
             self.fotogramma(Evento::Nessuno);
         }
@@ -696,6 +732,12 @@ impl Finestra {
         self.app.attive = false;
     }
     fn accendi_macro(&mut self) -> Result<(), String> {
+        // Già accese: ciò che stava correndo si ferma e le assegnazioni nuove valgono da sole, senza rifare tutto da capo.
+        if let Some((e, a)) = &self.macro_ {
+            e.ferma();
+            self.app.attive = true;
+            return if a.scorciatoia { Ok(()) } else { Err("HotkeyUnavailable".into()) };
+        }
         self.spegni_macro();
         if self.isolata {
             // Nelle prove nessun tasto vero parte dalle assegnazioni.
@@ -740,11 +782,6 @@ impl Finestra {
         self.app.pref = p;
         self.aggiorna_sistema();
         self.aggiorna_vassoio(false);
-    }
-
-    fn passo_sfondo(&self) -> u32 {
-        let p = &self.app.pref;
-        p.sfondo(&p.edition).passo()
     }
 
     fn icona_vassoio(&self) -> NOTIFYICONDATAW {
@@ -1423,18 +1460,6 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                         });
                     }
                     T_SCALDA => { con(|f| f.scalda()); }
-                    T_DERIVA => {
-                        con(|f| {
-                            f.da_muovere += f.muove;
-                            if f.da_muovere >= f.passo_sfondo() {
-                                let ms = std::mem::take(&mut f.da_muovere);
-                                if let Some(t) = f.tela.as_mut().filter(|_| f.app.pref.moving_background) {
-                                    t.deriva += ms as f32 / 1000.;
-                                }
-                            }
-                            f.fotogramma(Evento::Nessuno);
-                        });
-                    }
                     T_LUCI => { con(|f| { f.leggi_hz(); f.luci.manda(Lavoro::Cerca); f.controlla_aggiornamenti(); }); }
                     _ => { con(|f| f.fotogramma(Evento::Nessuno)); }
                 }
@@ -1480,6 +1505,10 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
             RIAPRI => {
                 riapri(hwnd);
                 return zero;
+            }
+            WM_DISPLAYCHANGE => {
+                con(|f| f.leggi_hz());
+                return None;
             }
             WM_EXITSIZEMOVE => {
                 con(|f| f.leggi_hz());
@@ -1538,6 +1567,22 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
 
 #[cfg(test)]
 mod prove {
+    /// Anche se il disegno parte un po' prima o un po' dopo, ciò che si muove avanza di passi uguali e non resta indietro.
+    #[test]
+    fn il_tempo_avanza_a_passi_uguali() {
+        let passo = 1000. / 179.;
+        let (mut ora, mut vera) = (0f64, 0f64);
+        for i in 1..400 {
+            vera = i as f64 * 2. * passo + [0.9, -0.7, 0.2, 1.3, -1.1][i % 5];
+            let nuova = super::a_tempo(ora, vera, passo);
+            assert!(((nuova - ora) / passo - 2.).abs() < 0.06, "{i}: {}", (nuova - ora) / passo);
+            ora = nuova;
+        }
+        assert!((ora - vera).abs() < 2., "va a tempo con l'orologio vero");
+        // Dopo una sosta si riparte dall'ora vera, e non si torna mai indietro.
+        assert_eq!(super::a_tempo(ora, ora + 5000., passo), ora + 5000.);
+        assert_eq!(super::a_tempo(ora, ora - 3., passo), ora);
+    }
     #[test]
     fn il_testo_grande_ingrandisce_senza_stringere_le_pagine() {
         use super::{zoom, zoom_testo};

@@ -2,6 +2,16 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.1.1-beta
+
+**Fixed**
+
+- Every animation now runs at an even 60 frames per second or more, in step with your screen. Before, frames came out unevenly when vertical sync is turned off in the graphics card settings, as many players do
+- The mouse no longer stutters when its page opens for the first time: Aero was restarting the macros in that very moment
+- Menus, search and the layout panel open without dropped frames: the glass drop costs less than half to draw
+- Moving backgrounds go from 15 or 30 to 60 frames per second
+- Aero reads the real refresh rate of the screen as soon as it opens, and again when you move it to another one
+
 ## 1.1.0-beta
 
 First public version.

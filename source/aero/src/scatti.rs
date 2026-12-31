@@ -1944,7 +1944,8 @@ mod prove {
     fn lo_sfondo_si_muove_senza_scatti() {
         let _turno = Turno::prendi();
         for (segno, nome) in crate::tema::SFONDI {
-            let passo = segno.passo() as f32 / 1000.;
+            // Sessanta al secondo, come tutto ciò che si muove in Aero.
+            let passo = 1. / 60.;
             let mut b = Banco::nuovo(1440., 780., 1.3333);
             b.app.pref.backgrounds.insert("BlackIce".into(), nome.into());
             b.app.pref.edition = "BlackIce".into();
@@ -1963,7 +1964,7 @@ mod prove {
             };
             let (d, a_trenta) = (salto(passo), salto(0.033));
             println!("{nome}: {d} livelli a passo {passo}, {a_trenta} a trenta immagini");
-            assert!(d <= 6 || segno.passo() < 50, "{nome}: {d} livelli in un passo lento");
+            assert!(d <= 6 || segno.svelto(), "{nome}: {d} livelli in un passo");
         }
     }
 
@@ -2196,6 +2197,72 @@ mod prove {
             if i % 30 == 0 { b.evento(Evento::Tasto(Tasto { vk: tasti::ESC, ctrl: false, maiusc: false, alt: false })); }
             b.evento(Evento::Nessuno);
         });
+    }
+
+    /// Ogni animazione, immagine per immagine, a schermo intero e con la scheda video che finisce davvero il lavoro.
+    #[test]
+    #[ignore = "misura, non verifica"]
+    fn tempi_delle_animazioni() {
+        let _turno = Turno::prendi();
+        let scorre = std::cell::Cell::new(0f32);
+        let prova = |nome: &str, prepara: &dyn Fn(&mut Banco), via: &dyn Fn(&mut Banco)| {
+            scorre.set(0.);
+            let (l, a) = (1920f32, 1040.);
+            let z = crate::finestra::zoom(l, a);
+            let mut b = Banco::nuovo(l / z, a / z, z);
+            b.app.pref.edition = "BlackIce".into();
+            b.tema = TEMI.iter().position(|t| t.edizione == "BlackIce" && t.scuro).unwrap();
+            (b.app.pref.glass_blur, b.app.pref.glass_opacity, b.app.pref.glass_tone) = (0, 0, "dark".into());
+            b.app.pref.glass_off = ["vBarra", "vPannelli", "vMenu"].map(String::from).to_vec();
+            b.app.luci.tastiera = Some(super::tastiera_di_prova());
+            prepara(&mut b);
+            b.posa();
+            b.posa();
+            via(&mut b);
+            let mut tempi = vec![];
+            for _ in 0..90 {
+                b.s.ora += 1000. / 179.;
+                b.t.deriva += scorre.get();
+                let t = std::time::Instant::now();
+                // Come nella finestra quando non succede nulla: un passaggio solo.
+                b.t.muta = false;
+                b.passata(Evento::Nessuno);
+                b.t.aspetta();
+                tempi.push(t.elapsed().as_secs_f64() * 1000.);
+                if !b.s.in_moto && scorre.get() == 0. { break }
+            }
+            let mut o = tempi.clone();
+            o.sort_by(f64::total_cmp);
+            println!("{nome:<30} {:2} immagini, media {:5.1}, metà {:5.1}, peggiore {:5.1} ms, oltre 5,6: {:2}, oltre 16,7: {:2}   prime: {}", tempi.len(), tempi.iter().sum::<f64>() / tempi.len() as f64, o[o.len() / 2], o[o.len() - 1], tempi.iter().filter(|t| **t > 5.6).count(), tempi.iter().filter(|t| **t > 16.7).count(), tempi.iter().map(|t| format!("{t:.0}")).collect::<Vec<_>>().join(" "));
+        };
+        let sul_posto = |b: &mut Banco, k: Id| {
+            let r = b.s.nodo(k).unwrap().r;
+            b.punta(r.cx(), r.cy());
+            b.evento(Evento::Giu(1, false));
+            b.evento(Evento::Su(1));
+        };
+        for vera in [false, true] {
+            let casa = move |b: &mut Banco| { b.app.pref.real_images = vera; b.app.sezione = Sezione::Home; };
+            prova(if vera { "mouse realistico, arriva" } else { "mouse, arriva" }, &casa, &|b| sul_posto(b, idn("modifica", 0)));
+            prova(if vera { "mouse realistico, torna" } else { "mouse, torna" }, &move |b| { b.app.pref.real_images = vera; b.app.sezione = Sezione::Pulsanti; }, &|b| sul_posto(b, id("torna home")));
+        }
+        prova("tastiera, arriva", &|b| b.app.sezione = Sezione::Home, &|b| sul_posto(b, id("apri tastiera")));
+        prova("tastiera, torna", &|b| b.app.sezione = Sezione::Tastiera, &|b| sul_posto(b, id("torna home")));
+        prova("Home, Impostazioni", &|b| b.app.sezione = Sezione::Home, &|b| b.app.vai(Sezione::Impostazioni));
+        prova("Pulsanti, Sensibilità", &|b| b.app.sezione = Sezione::Pulsanti, &|b| b.app.vai(Sezione::Sensibilita));
+        prova("Sensibilità, Macro", &|b| b.app.sezione = Sezione::Sensibilita, &|b| b.app.vai(Sezione::Macro));
+        prova("menu di un pulsante", &|b| b.app.sezione = Sezione::Pulsanti, &|b| sul_posto(b, id("right")));
+        prova("ricerca", &|b| b.app.sezione = Sezione::Home, &|b| sul_posto(b, id("comandi")));
+        prova("disposizione", &|b| b.app.sezione = Sezione::Home, &|b| sul_posto(b, id("layout in alto")));
+        prova("menu profilo tastiera", &|b| b.app.sezione = Sezione::Tastiera, &|b| sul_posto(b, id("isola profilo")));
+        prova("cambio di stile", &|b| b.app.sezione = Sezione::Impostazioni, &|b| { b.app.pref.edition = "Crimson".into(); b.tema = TEMI.iter().position(|t| t.edizione == "Crimson" && t.scuro).unwrap_or(2); });
+        for (nome, sfondo) in [("petali che cadono", "Petals"), ("onde che scorrono", "Waves"), ("stelle, impostazioni", "Stars")] {
+            prova(nome, &|b| {
+                b.app.sezione = if sfondo == "Stars" { Sezione::Impostazioni } else { Sezione::Home };
+                b.app.pref.backgrounds.insert("BlackIce".into(), sfondo.into());
+            }, &|_| scorre.set(1. / 60.));
+        }
+        prova("interruttore", &|b| { b.app.sezione = Sezione::Impostazioni; b.app.pagina_imp = 2; }, &|b| sul_posto(b, id("restaAttivo")));
     }
 
     /// Ogni pagina è pronta entro un fotogramma, anche la prima volta.

@@ -280,11 +280,15 @@ impl App {
 
     pub fn apri_mouse(&mut self, i: usize) {
         let Some(id) = self.q.mouse.get(i).map(|m| m.id.clone()) else { return };
+        let prima = self.mouse().map(|m| m.id.clone());
         if self.scelto.as_ref() != Some(&id) {
             self.fonte = None;
+            // Ogni mouse ha le sue assegnazioni. Se era già quello in uso, anche senza averlo mai scelto, non cambia nulla:
+            // rifarle qui vorrebbe dire avviare un processo proprio mentre il disegno vola.
+            if prima.as_ref() != Some(&id) {
+                self.effetti.push(Effetto::Attiva(true));
+            }
             self.scelto = Some(id);
-            // Ogni mouse ha le sue assegnazioni.
-            self.effetti.push(Effetto::Attiva(true));
         }
         self.vai(Sezione::Pulsanti);
     }

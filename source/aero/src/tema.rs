@@ -42,11 +42,13 @@ pub enum Segno {
 }
 
 impl Segno {
-    /// Ogni quanti millisecondi si ridisegna quando si muove. Petali, seta e onde vogliono trenta
-    /// immagini al secondo; gli altri si spostano di una frazione di pixel per volta, e con
-    /// quindici si vedono uguali (misurato: al massimo 4 livelli su 255) e costano la metà.
-    pub fn passo(self) -> u32 {
-        if matches!(self, Self::Petali | Self::Seta | Self::Onde) { 33 } else { 66 }
+    /// Un colore pieno o una foto stanno fermi: non c'è nulla da ridisegnare.
+    pub fn si_muove(self) -> bool {
+        !matches!(self, Self::Niente | Self::Immagine)
+    }
+    /// Si sposta abbastanza da vedersi anche attraverso il vetro.
+    pub fn svelto(self) -> bool {
+        matches!(self, Self::Petali | Self::Seta | Self::Onde)
     }
 }
 

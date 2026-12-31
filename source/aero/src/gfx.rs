@@ -1351,8 +1351,9 @@ impl Tela {
         let e = self.resto(r);
         let k = chiave(&[r.l, r.a, e[0], e[1], raggio, -1.], Some(t));
         let (x, y) = ((r.x * self.scala).floor() as i32, (r.y * self.scala).floor() as i32);
-        // In piccolo il movimento è lentissimo: le anteprime si aggiornano a turno, non tutte insieme.
-        let ogni = if t.segno.passo() < 50 { 0.12 } else { 0.5 };
+        // Quelle che si muovono davvero seguono ogni immagine; le altre in piccolo avanzano di una frazione di punto al
+        // secondo, e si aggiornano a turno.
+        let ogni = if t.segno.svelto() { 1. / 60. } else { 0.1 };
         let passo = (self.deriva / ogni + (k % 16) as f32 / 16.) as u32;
         if self.stampa(k, x, y, Some(passo)) {
             return;
@@ -2025,6 +2026,23 @@ impl Tela {
     }
 
     /// Pixel dell'ultima immagine disegnata senza finestra, in BGRA.
+    /// Aspetta che la scheda video abbia davvero finito: senza, si misurerebbe solo quanto ci mette a ricevere gli ordini.
+    #[cfg(test)]
+    pub fn aspetta(&self) {
+        unsafe {
+            let c = self.d3d.GetImmediateContext().unwrap();
+            let mut q = None;
+            self.d3d.CreateQuery(&D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 }, Some(&mut q)).unwrap();
+            let q = q.unwrap();
+            c.End(&q);
+            c.Flush();
+            let mut fatto = windows::core::BOOL(0);
+            while !fatto.as_bool() {
+                let _ = c.GetData(&q, Some((&raw mut fatto).cast()), 4, 0);
+                std::thread::yield_now();
+            }
+        }
+    }
     pub fn pixel(&self) -> Result<(u32, u32, Vec<u8>)> {
         unsafe {
             let (l, a) = self.pixel;
@@ -2558,17 +2576,14 @@ impl Tela {
         const FILO: [(f32, f32); 5] = [(0., 0.4), (0.22, 0.24), (0.5, 0.15), (0.78, 0.26), (1., 0.56)];
         let bassa = (liquido.figlia.a * 0.42).min(18.);
         let smusso = LENTE_LIQUIDO.bordo.min(liquido.figlia.l.min(liquido.figlia.a) * 0.47);
-        let (mut mappa, mut luce, mut copre) = (vec![[0u16; 4]; c.l * c.a], vec![[0u16; 4]; c.l * c.a], vec![[0u16; 4]; c.l * c.a]);
-        for i in 0..c.l * c.a {
-            let (q, (nx, ny), (sx, sy), dentro) = (c.copre[i], c.verso[i], c.scansa[i], c.dentro[i]);
+        let punto_di = |q: f32, (nx, ny): (f32, f32), (sx, sy): (f32, f32), dentro: f32| {
             let z = 1. - (dentro / smusso).clamp(0., 1.);
             let f = z * z * 0.5;
             let m = |n: f32, s: f32| mezzo((0.5 - n * f + s / (2. * LENTE_LIQUIDO.sposta)).clamp(0., 1.));
-            mappa[i] = [m(nx, sx), m(ny, sy), mezzo(0.5), mezzo(1.)];
+            let sposta = [m(nx, sx), m(ny, sy), mezzo(0.5), mezzo(1.)];
             if q <= 0. {
-                continue;
+                return (sposta, [0; 4], [0; 4]);
             }
-            copre[i] = [mezzo(q); 4];
             // Un punto di filo lungo il bordo: acceso in basso, dove la luce si raccoglie, meno in alto, tenue ai lati.
             let filo = (dentro * s + 0.5).clamp(0., 1.) * ((1. - dentro) * s + 0.5).clamp(0., 1.);
             let su = (ny + 1.) / 2.;
@@ -2591,8 +2606,22 @@ impl Tela {
                     sopra(t.bordo, 0.3 * (1. - (dentro - 0.2).abs() * 2.).clamp(0., 1.));
                 }
             }
-            luce[i] = v.map(|x| mezzo(x * q));
-        }
+            (sposta, [mezzo(q); 4], v.map(|x| mezzo(x * q)))
+        };
+        // L'interno è un colore solo: si calcola una volta e si stende. Il conto vero si fa sul bordo.
+        let fondo = punto_di(1., (0., 0.), (0., 0.), 1e3);
+        // Fuori dal liquido la maschera è zero: la mappa lì non si guarda.
+        let n = c.l * c.a;
+        let (mut mappa, mut copre, mut luce) = (vec![fondo.0; n], vec![[0u16; 4]; n], vec![[0u16; 4]; n]);
+        let righe = mappa.chunks_mut(c.l).zip(copre.chunks_mut(c.l)).zip(luce.chunks_mut(c.l)).zip(c.pieno.iter().zip(&c.vivo)).enumerate();
+        crate::liquido::a_fette(righe, c.bordo(), |(y, (((mappa, copre), luce), (&(da, fino), &(v0, v1))))| {
+            copre[da..fino].fill(fondo.1);
+            luce[da..fino].fill(fondo.2);
+            for x in (v0..da.max(v0).min(v1)).chain(fino.max(v0)..v1.max(fino.max(v0))) {
+                let i = y * c.l + x;
+                (mappa[x], copre[x], luce[x]) = punto_di(c.copre[i], c.verso[i], c.scansa[i], c.dentro[i]);
+            }
+        });
         let _: Result<()> = (|| unsafe {
             let misura = D2D_SIZE_U { width: c.l as u32, height: c.a as u32 };
             let foglio = |v: &[[u16; 4]]| self.d.CreateBitmap(misura, Some(v.as_ptr().cast()), (c.l * 8) as u32, &D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_R16G16B16A16_FLOAT, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..self.proprieta(D2D1_BITMAP_OPTIONS_NONE) });
