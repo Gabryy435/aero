@@ -175,6 +175,7 @@ impl App {
         }
     }
     pub fn manda_luci(&mut self, presa: bool) {
+        self.passo_fatto("light");
         let c = &mut self.quadro_luci;
         if c.luce > 0 {
             c.ultima_luce = c.luce;

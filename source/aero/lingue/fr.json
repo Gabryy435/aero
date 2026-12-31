@@ -633,5 +633,11 @@
  "tastoInizio": "Début",
  "tastoIns": "Inser",
  "latoSinistro": "G",
- "latoDestro": "D"
+ "latoDestro": "D",
+ "guidaTitolo": "Premiers pas",
+ "guidaPulsante": "Changer un bouton",
+ "guidaVelocita": "Régler la vitesse",
+ "guidaLuce": "Choisir la lumière",
+ "guidaVia": "Masquer les premiers pas",
+ "trovaGuida": "guide aide comment début tutoriel"
 }

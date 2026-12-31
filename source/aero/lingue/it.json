@@ -633,5 +633,11 @@
  "tastoInizio": "Home",
  "tastoIns": "Ins",
  "latoSinistro": "S",
- "latoDestro": "D"
+ "latoDestro": "D",
+ "guidaTitolo": "Primi passi",
+ "guidaPulsante": "Cambia un pulsante",
+ "guidaVelocita": "Regola la velocità",
+ "guidaLuce": "Scegli la luce",
+ "guidaVia": "Nascondi i primi passi",
+ "trovaGuida": "guida aiuto come si fa inizio help tutorial"
 }

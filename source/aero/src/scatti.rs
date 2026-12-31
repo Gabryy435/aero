@@ -703,6 +703,57 @@ mod prove {
         assert!(b.app.tolto.is_none());
     }
 
+    /// I primi passi: si vedono solo a chi comincia, portano dove si fanno, prendono la spunta quando sono fatti e poi spariscono.
+    #[test]
+    fn i_primi_passi_si_imparano_facendo() {
+        let mut b = banco(Sezione::Home);
+        b.app.luci.tastiera = Some(tastiera_di_prova());
+        b.posa();
+        assert!(b.s.nodo(idn("guida", 0)).is_none(), "chi usa già Aero non li vede");
+        let applica = |b: &mut Banco| for e in std::mem::take(&mut b.app.effetti) { if let Effetto::Preferenze(p) = e { b.app.pref = *p; } };
+        // Si ritrovano dalla ricerca, con le parole di chi chiede aiuto.
+        assert!(b.app.comandi("aiuto").iter().any(|v| v.cmd == crate::comandi::Cmd::Guida));
+        b.app.benvenuto = true;
+        b.clic(id("comincia"));
+        applica(&mut b);
+        b.clic(idn("guida", 1));
+        assert_eq!(b.app.sezione, Sezione::Sensibilita);
+        applica(&mut b);
+        assert!(b.app.pref.steps_done.is_empty(), "guardare non è fare");
+        b.clic(idn("livello", 2));
+        applica(&mut b);
+        assert_eq!(b.app.pref.steps_done, ["speed"]);
+        b.app.vai(Sezione::Home);
+        b.app.passo_fatto("light");
+        applica(&mut b);
+        b.posa();
+        assert!(b.s.nodo(idn("guida", 0)).is_some());
+        let io = b.app.mouse().unwrap().id.clone();
+        b.app.archivio.assegna(&io, "back", Some(crate::macros::Scelta::Azione("copy".into()))).unwrap();
+        b.posa();
+        assert!(b.s.nodo(idn("guida", 0)).is_none(), "fatti tutti, la riga se ne va");
+    }
+
+    /// Da tastiera la ricerca c'è alla prima immagine e sparisce alla prima; col mouse resta la goccia.
+    #[test]
+    fn da_tastiera_la_ricerca_e_immediata() {
+        let mut b = Banco::nuovo(1240., 780., 1.);
+        b.app.sezione = Sezione::Home;
+        b.posa();
+        ctrl(&mut b, 'K');
+        assert!(b.app.menu.is_some() && b.app.bolla_cerca.passi() == [1.; 3] && b.s.valore(id("menu apre")) == 1.);
+        b.evento(Evento::Tasto(Tasto { vk: tasti::ESC, ctrl: false, maiusc: false, alt: false }));
+        assert!(b.app.menu.is_none() && b.app.uscita.is_none() && !b.app.bolla_cerca.si_vede());
+        b.posa();
+        let r = b.s.nodo(id("comandi")).unwrap().r;
+        b.punta(r.cx(), r.cy());
+        b.evento(Evento::Giu(1, false));
+        b.evento(Evento::Su(1));
+        b.s.ora += 16.;
+        b.evento(Evento::Nessuno);
+        assert!(b.app.menu.is_some() && b.app.bolla_cerca.passi()[1] < 0.5, "col mouse nasce dal suo pulsante");
+    }
+
     /// Un mouse che dorme e uno che non c'è si leggono diversi in ogni pagina.
     #[test]
     fn dormire_non_e_essere_scollegato() {
@@ -3725,6 +3776,14 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
         let m = b.app.mouse_mut().unwrap();
         (m.sessione, m.fase) = (Some(Sessione { dpi: 1600, frequenza: 5, lod: 2 }), Fase::AttesaGhub);
     });
+    for (nome, uno) in [("home-guida", false), ("home-guida-meta", true)] {
+        con(nome, &|b| {
+            b.app.luci.tastiera = Some(tastiera_di_prova());
+            b.app.sezione = Sezione::Home;
+            b.app.pref.first_steps = true;
+            if uno { b.app.pref.steps_done = vec!["speed".into()]; }
+        });
+    }
     con("home-a-riposo", &|b| {
         b.app.luci.tastiera = Some(tastiera_di_prova());
         b.app.sezione = Sezione::Home;

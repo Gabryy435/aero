@@ -52,6 +52,10 @@ pub struct Bolla {
 }
 
 impl Bolla {
+    /// Già aperta del tutto.
+    pub fn intera() -> Self {
+        Self { via: 1., x: 1., y: 1., apre: true, staccata: true, ..Default::default() }
+    }
     /// Uscita, larghezza e altezza: ciò che si muove, per controllare che non scatti.
     #[cfg(test)]
     pub fn passi(&self) -> [f32; 3] {
@@ -118,6 +122,7 @@ impl App {
             if ui.premuto(tasti::ESC) {
                 ui.consuma();
                 self.chiudi_menu(ui);
+                self.comandi_subito(ui, false);
             } else if self.menu.is_some() && ui.clic_fuori(r) && ui.s.sopra.is_none_or(|k| ui.s.nodo(k).is_none_or(|n| n.strato != 3)) {
                 self.chiudi_menu(ui);
             }

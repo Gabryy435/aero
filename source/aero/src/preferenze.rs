@@ -105,6 +105,12 @@ pub struct Preferenze {
     /// Cerca da sola le versioni nuove e le installa alla chiusura.
     #[serde(default = "si")]
     pub auto_update: bool,
+    /// I primi passi nella Home: li vede chi apre Aero la prima volta, finché non li ha fatti o nascosti.
+    #[serde(default)]
+    pub first_steps: bool,
+    /// Quelli già fatti che non si leggono altrove.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps_done: Vec<String>,
     #[serde(default)]
     pub layout: crate::layout::Layout,
     /// Le assegnazioni dei pulsanti: restano accese finché non le spegne una persona.

@@ -2,6 +2,20 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.2.0-beta
+
+**New**
+
+- First steps: whoever opens Aero for the first time finds a short row on the Home page. Each step takes you where it is done and gets its tick only when it is really done. Search for "help" to see it again
+
+**Better**
+
+- Search opened with Ctrl + K is there at once, and Esc closes it at once. With the mouse it still comes out of its button like a drop
+
+**Fixed**
+
+- The "Assignments on" switch no longer looks on when macros could not start or the mouse is using its onboard memory
+
 ## 1.1.3-beta
 
 **Fixed**

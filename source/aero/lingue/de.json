@@ -633,5 +633,11 @@
  "tastoInizio": "Pos1",
  "tastoIns": "Einfg",
  "latoSinistro": "L",
- "latoDestro": "R"
+ "latoDestro": "R",
+ "guidaTitolo": "Erste Schritte",
+ "guidaPulsante": "Taste ändern",
+ "guidaVelocita": "Tempo einstellen",
+ "guidaLuce": "Licht wählen",
+ "guidaVia": "Erste Schritte ausblenden",
+ "trovaGuida": "anleitung hilfe start tutorial"
 }

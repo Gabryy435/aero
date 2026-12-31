@@ -633,5 +633,11 @@
  "tastoInizio": "Home",
  "tastoIns": "Ins",
  "latoSinistro": "S",
- "latoDestro": "D"
+ "latoDestro": "D",
+ "guidaTitolo": "Primii pași",
+ "guidaPulsante": "Schimbă un buton",
+ "guidaVelocita": "Reglează viteza",
+ "guidaLuce": "Alege lumina",
+ "guidaVia": "Ascunde primii pași",
+ "trovaGuida": "ghid ajutor cum început tutorial"
 }

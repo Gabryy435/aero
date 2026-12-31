@@ -39,6 +39,8 @@ pub enum Cmd {
     Pagina(usize),
     Disposizione,
     Trasferisci,
+    /// Di nuovo i primi passi nella Home.
+    Guida,
 }
 
 pub struct Voce {
@@ -109,6 +111,7 @@ impl App {
                 if !gia {
                     self.apri_comandi(ui);
                 }
+                self.comandi_subito(ui, !gia);
             }
             0xBC if libero => self.vai(Sezione::Impostazioni),
             n @ b'1'..=b'3' if libero => match self.pref.layout.visibili("barra").get(usize::from(n - b'1')) {
@@ -136,6 +139,25 @@ impl App {
         ui.consuma();
     }
 
+    /// Chi usa la tastiera ha già in mente cosa cercare: la ricerca c'è subito e se ne va subito. La goccia resta a chi
+    /// la apre col mouse, perché mostra da dove nasce.
+    pub fn comandi_subito(&mut self, ui: &mut Ui, aperti: bool) {
+        let miei = |m: &Option<(Menu, Rett)>| matches!(m, Some((Menu::Comandi(_), _)));
+        if !(if aperti { miei(&self.menu) } else { miei(&self.uscita) }) {
+            return;
+        }
+        let v = f32::from(aperti);
+        for i in 1..6 {
+            ui.s.ferma_molla(id("cerca bolla") ^ i, if i < 4 { v } else { 0. });
+        }
+        ui.s.ferma_molla(id("rinculo cerca"), 0.);
+        ui.ferma(id("menu apre"), v);
+        ui.ferma(id("menu esce"), 0.);
+        self.bolla_cerca = if aperti { crate::menu::Bolla::intera() } else { Default::default() };
+        if !aperti {
+            self.uscita = None;
+        }
+    }
     pub fn apri_comandi(&mut self, ui: &mut Ui) {
         ui.urta(id("rinculo cerca"), 3.3);
         self.apri_menu(ui, Menu::Comandi(String::new()), rett(0., 0., 0., 0.), Some(id("cerca comando")));
@@ -249,6 +271,7 @@ impl App {
         }
         e(Cmd::Disposizione, t("layout").into(), t("aspetto"), "", false);
         e(Cmd::Trasferisci, t("trasferimento").into(), "G HUB, Armoury Crate", "", false);
+        e(Cmd::Guida, t("guidaTitolo").into(), "Aero", "", false);
         for (i, n) in EDIZIONI.iter().enumerate() {
             e(Cmd::Edizione(i), self.pref.nome_edizione(n, self.scuro), t("edizione"), "", self.pref.edition == *n);
         }
@@ -268,6 +291,7 @@ impl App {
                     Cmd::Edizione(i) => crate::tema::nomi(EDIZIONI[i]).map(|n| n.join(" ")).unwrap_or_default(),
                     Cmd::Luci(i) => t(["trovaLuci", "trovaGioco", "trovaAura"][i]).into(),
                     Cmd::Effetto(_) => t("trovaLuci").into(),
+                    Cmd::Guida => t("trovaGuida").into(),
                     Cmd::Pagina(i) => t(["trovaAspetto", "trasparenza", "trovaGenerali", "lingua"][i]).into(),
                     Cmd::Vai(Sezione::Sensibilita) => t("trovaDpi").into(),
                     Cmd::Vai(Sezione::Pulsanti) => t("trovaPulsanti").into(),
@@ -350,6 +374,10 @@ impl App {
                 self.pagina_imp = i;
                 self.ritrova_pagina();
             }
+            Cmd::Guida => {
+                self.vai(Sezione::Home);
+                self.cambia_pref(|p| (p.first_steps, p.steps_done) = (true, vec![]));
+            }
             Cmd::Disposizione => self.apri_pannello(ui, Pannello::Layout),
             Cmd::Trasferisci => {
                 self.vai(Sezione::Impostazioni);
@@ -362,6 +390,7 @@ impl App {
 
     pub fn menu_comandi(&mut self, ui: &mut Ui, l: f32, a: f32, mut cerca: String, vivo: bool, o: f32) -> Rett {
         let voci = self.comandi(&cerca);
+        let da_tastiera = matches!(ui.evento, Evento::Tasto(_));
         let largo = (l - 160.).clamp(360., 560.);
         let visibili = (voci.len() as f32).clamp(1., ((a * 0.8 - 160.) / RIGA).floor().clamp(5., 9.));
         // L'altezza è quella dell'elenco pieno: il campo di ricerca non si sposta mentre si scrive.
@@ -415,6 +444,9 @@ impl App {
             if let Some(c) = scelta {
                 ui.consuma();
                 self.chiudi_menu(ui);
+                if da_tastiera {
+                    self.comandi_subito(ui, false);
+                }
                 self.esegui_comando(ui, c);
             }
         }

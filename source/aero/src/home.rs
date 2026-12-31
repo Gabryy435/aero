@@ -40,7 +40,9 @@ impl App {
         let n = (self.q.mouse.len() + usize::from(tastiera)).max(1);
         // C'è la tastiera ma non il mouse: una riga lo dice e offre di cercarlo, senza prendersi una scheda intera.
         let manca = tastiera && self.q.mouse.is_empty() && self.q.cercato && self.pref.layout.visibili("home").contains(&0);
-        let riga = if manca { 84. + STACCO } else { 0. };
+        let passi = self.primi_passi();
+        let guida = if passi.is_empty() { 0. } else { 68. + STACCO };
+        let riga = guida + if manca { 84. + STACCO } else { 0. };
         let spazio = r.a - testa - riga - STACCO * (n as f32 - 1.);
         let (basso, alto) = self.pref.layout.schede_home();
         let h = (spazio / n as f32).clamp(basso, alto);
@@ -63,6 +65,10 @@ impl App {
             let pulsanti = ui.larghezza_pulsante(t("modifica")) + ui.larghezza_pulsante(t("memoria")) + 60.;
             self.largo_quadro = self.largo_quadro.min(largo - 24. - self.largo_dati(scheda) - 24. - pulsanti - 12.).max(a.min(self.largo_quadro));
         }
+        if guida > 0. {
+            self.riga_guida(ui, rett(x, y, largo, 68.), &passi);
+            y += guida;
+        }
         ui.testo(x + 4., y + 4., t("collegati"), Stile::Titolo, tema.testo, Allinea::Inizio);
         y += testa;
         for chi in self.pref.layout.visibili("home") {
@@ -73,7 +79,7 @@ impl App {
                 }
                 if manca {
                     self.riga_senza_mouse(ui, rett(x, y, largo, 84.));
-                    y += riga;
+                    y += riga - guida;
                 }
             } else if tastiera {
                 self.scheda_tastiera(ui, rett(x, y, largo, h));
@@ -257,6 +263,46 @@ impl App {
         self.q.cercato = false;
         self.chiedi(Comando::Cerca);
         self.effetti.push(crate::app::Effetto::Luci(Lavoro::Cerca));
+    }
+    /// Ciò che conviene fare la prima volta, coi dispositivi che ci sono: testo, se è già fatto, dove si fa. Vuoto quando non serve.
+    fn primi_passi(&self) -> Vec<(&'static str, bool, Sezione)> {
+        if !self.pref.first_steps {
+            return vec![];
+        }
+        let fatto = |k: &str| self.pref.steps_done.iter().any(|x| x == k);
+        let mut v = vec![];
+        if let Some(m) = self.mouse() {
+            v.push(("guidaPulsante", self.archivio.quante(&m.id) > 0, Sezione::Pulsanti));
+            v.push(("guidaVelocita", fatto("speed"), Sezione::Sensibilita));
+        }
+        if self.luci.tastiera.is_some() {
+            v.push(("guidaLuce", fatto("light"), Sezione::Tastiera));
+        }
+        if v.iter().all(|p| p.1) { vec![] } else { v }
+    }
+    /// Una riga sola: si impara facendo. Ogni passo porta dove si fa e prende la spunta quando è fatto davvero.
+    fn riga_guida(&mut self, ui: &mut Ui, r: Rett, passi: &[(&'static str, bool, Sezione)]) {
+        let tema = ui.tema;
+        ui.t.lastra(r, TONDO, &tema);
+        let larghi: Vec<f32> = passi.iter().map(|p| ui.larghezza_pulsante(t(p.0)) + if p.1 { 26. } else { 0. }).collect();
+        let tot = larghi.iter().sum::<f32>() + 8. * (larghi.len() as f32 - 1.);
+        let via = rett(r.destra() - 18. - 32., r.cy() - 16., 32., 32.);
+        let lt = ui.t.largo(t("guidaTitolo"), Stile::Titolo);
+        // Dove è stretto il titolo lascia il posto ai passi, che si spiegano da soli.
+        if lt + 24. + tot <= via.x - 12. - (r.x + 24.) {
+            ui.testo(r.x + 24., r.cy() - 11., t("guidaTitolo"), Stile::Titolo, tema.testo, Allinea::Inizio);
+        }
+        let mut x = via.x - 12. - tot;
+        for (i, (k, fatto, dove)) in passi.iter().enumerate() {
+            let q = rett(x, r.cy() - 20., larghi[i], 40.);
+            if ui.pulsante_con(idn("guida", i), q, t(k), fatto.then_some(Icona::Spunta), if *fatto { Peso::Fatto } else { Peso::Secondario }, false) {
+                self.vai(*dove);
+            }
+            x += larghi[i] + 8.;
+        }
+        if ui.icona_pulsante(id("guida via"), via, Icona::Chiudi, t("guidaVia"), None) {
+            self.cambia_pref(|p| p.first_steps = false);
+        }
     }
     /// La stessa notizia della scheda vuota, in una riga: il disegno, cosa manca, cosa fare.
     fn riga_senza_mouse(&mut self, ui: &mut Ui, r: Rett) {

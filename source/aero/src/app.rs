@@ -456,13 +456,21 @@ impl App {
     pub fn sessione(m: &MouseQ) -> Sessione {
         m.sessione.unwrap_or(Sessione { dpi: m.letto.x, frequenza: m.letto.frequenza, lod: m.letto.lod.max(1) })
     }
+    /// Un primo passo fatto davvero, non solo guardato.
+    pub fn passo_fatto(&mut self, quale: &str) {
+        if self.pref.first_steps && !self.pref.steps_done.iter().any(|x| x == quale) {
+            self.cambia_pref(|p| p.steps_done.push(quale.into()));
+        }
+    }
     pub fn metti_bozza(&mut self, n: u8, b: Bozza) {
+        self.passo_fatto("speed");
         let Some(m) = self.mouse_mut() else { return };
         let id = m.id.clone();
         m.bozze.insert(n, b);
         self.chiedi(Comando::Bozza(id, n, Some(b)));
     }
     pub fn metti_sessione(&mut self, s: Sessione) {
+        self.passo_fatto("speed");
         let Some(m) = self.mouse_mut() else { return };
         m.sessione = Some(s);
         let id = m.id.clone();

@@ -267,13 +267,15 @@ impl App {
         if self.archivio.quante(&m.id) > 0 {
             let y = if disegnato { y0 + RIGHE[2] * s } else { y0 + 72. + 5. * 56. };
             let x = cx + braccio;
-            let su = self.pref.assignments_on;
+            // Acceso vuol dire che funzionano: se non sono partite, o comanda la memoria del mouse, si legge spento.
+            let ferme = self.macro_ferme();
+            let su = self.pref.assignments_on && !matches!(ferme, Some("macroGuaste" | "macroMemoria"));
             if ui.interruttore(id("assegnazioni attive"), x, y - 12., t("assegnazioniAttive"), su, m.a_bordo()) {
                 if su {
                     self.cambia_pref(|p| p.assignments_on = false);
                     self.effetti.push(Effetto::Attiva(false));
                 } else {
-                    self.accendi_assegnazioni();
+                    self.rimedia_macro();
                 }
             }
             // Accanto, perché sono ferme oppure come si fermano; dove è stretto, sotto l'interruttore.
@@ -281,7 +283,7 @@ impl App {
             let (tx, ty) = if accanto { (x + 68., y - 18.) } else { (x + 8., y + 20.) };
             let largo = l - MARGINE - tx;
             let p = ui.t.impagina(t("assegnazioniAttive"), Stile::Testo, Some(largo), 2);
-            let ferme = self.macro_ferme().filter(|k| *k != "macroSpente");
+            let ferme = ferme.filter(|k| *k != "macroSpente");
             let nota = ferme.and_then(|_| self.macro_ferme_testo()).unwrap_or_else(|| self.come_fermarle().into());
             let n = ui.t.impagina(&nota, Stile::Secondario, Some(largo), 5);
             ui.t.disegna(&p, tx, ty, tema.testo);
