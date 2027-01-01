@@ -358,6 +358,9 @@ pub fn sottile(spessore: f32, scala: f32) -> f32 {
 /// Gli usi del testo previsti dal progetto: dimensione, interlinea, peso.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Stile {
+    /// Il nome di Aero da solo, grande: lo usa l'installatore.
+    #[allow(dead_code)]
+    Insegna,
     Eroe,
     Grande,
     Marchio,
@@ -372,6 +375,7 @@ pub enum Stile {
 impl Stile {
     pub const fn misure(self) -> (f32, f32, f32) {
         match self {
+            Stile::Insegna => (96., 108., 700.),
             Stile::Eroe => (46., 56., 700.),
             Stile::Grande => (34., 42., 600.),
             Stile::Marchio => (25., 28., 700.),

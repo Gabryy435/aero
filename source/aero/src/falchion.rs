@@ -355,6 +355,23 @@ pub fn set_profile(id: &str, profile: u8) -> Result<Reading, String> {
 mod tests {
     use super::*;
 
+    /// Read-only: how long it takes to ask which profile is in use, and what it says.
+    #[test]
+    #[ignore]
+    fn live_profile_query_cost() {
+        let id = connected_ids().unwrap().remove(0);
+        let mut ms = vec![];
+        for _ in 0..30 {
+            let t = Instant::now();
+            let r = probe(&id);
+            ms.push(t.elapsed().as_secs_f64() * 1000.);
+            if r.is_err() { println!("{r:?}"); }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ms.sort_by(f64::total_cmp);
+        println!("profile {:?}, median {:.1} ms, worst {:.1} ms", profile(), ms[15], ms[29]);
+    }
+
     fn frame(color: &str, brightness: u8, effect: &str) -> Frame {
         Frame { color: color.into(), brightness, effect: effect.into(), color2: None, color3: None, more: vec![], random: false, speed: 2, pace: None, direction: "right".into() }
     }

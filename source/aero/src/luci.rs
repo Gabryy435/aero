@@ -15,6 +15,7 @@ pub fn orologio() -> f64 {
 }
 /// Sessanta immagini al secondo, o quante la tastiera riesce a confermare: i movimenti devono scorrere, non scattare.
 const PASSO: Duration = Duration::from_millis(16);
+const PASSO_PROFILO: Duration = Duration::from_millis(400);
 const PASSO_AURA: Duration = Duration::from_millis(66);
 /// Mentre si aspetta un tasto da accendere si guarda più spesso: il ritardo fra dito e luce non deve sentirsi.
 const PASSO_TOCCHI: Duration = Duration::from_millis(16);
@@ -139,11 +140,23 @@ impl Luci {
                 // Quando Aero dipinge la tastiera: la prossima immagine, e se lo sta facendo.
                 let (mut prossima, mut dipinge) = (Instant::now(), false);
                 let mut orecchio = Orecchio::default();
+                // Quando chiedere di nuovo alla tastiera quale profilo ha: cambia con Fn e non lo dice a nessuno.
+                let mut chiedi = Instant::now() + PASSO_PROFILO;
                 // I tasti che si stanno indicando sulla tastiera, e da quando.
                 let mut mostrati: (Vec<usize>, Instant) = (vec![], Instant::now());
                 // L'ultima immagine mandata mentre si aspettano i tasti, e quando: se non cambia nulla non si riscrive.
                 let mut mandata: (Vec<[u8; 4]>, Instant) = (vec![], Instant::now());
-                loop {
+                'giro: loop {
+                    if chiedi <= Instant::now() {
+                        if k.follow_keyboard() {
+                            let foto = k.snapshot();
+                            s.lock().unwrap().tastiera = (!foto.is_null()).then_some(foto);
+                            mandata.0.clear();
+                            prossima = Instant::now();
+                            avvisa();
+                        }
+                        chiedi = Instant::now() + PASSO_PROFILO;
+                    }
                     // Aura non ha effetti suoi da far girare: finché la comanda Aero, li calcola Aero.
                     let aura = k.aura_in_control();
                     // Reattivo con più di due colori vive solo finché lo accende Aero: anche a finestra chiusa nell'area di notifica.
@@ -172,9 +185,20 @@ impl Luci {
                                 if manca.is_zero() {
                                     break None;
                                 }
-                                q = c.1.wait_timeout(q, manca).unwrap().0;
+                                // Una luce ferma aspetta più di un secondo: il profilo si chiede lo stesso al suo passo.
+                                let profilo = chiedi.saturating_duration_since(Instant::now());
+                                if profilo.is_zero() {
+                                    continue 'giro;
+                                }
+                                q = c.1.wait_timeout(q, manca.min(profilo)).unwrap().0;
                             } else if dipinge {
                                 break None;
+                            } else if k.present() {
+                                let profilo = chiedi.saturating_duration_since(Instant::now());
+                                if profilo.is_zero() {
+                                    continue 'giro;
+                                }
+                                q = c.1.wait_timeout(q, profilo).unwrap().0;
                             } else {
                                 q = c.1.wait(q).unwrap();
                             }

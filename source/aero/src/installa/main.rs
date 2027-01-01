@@ -24,6 +24,9 @@ mod aura_protocol;
 #[path = "../blocca.rs"]
 #[allow(dead_code)]
 mod blocca;
+#[path = "../novita.rs"]
+#[allow(dead_code)]
+mod novita;
 #[path = "../scheda_madre.rs"]
 #[allow(dead_code)]
 mod scheda_madre;
@@ -228,9 +231,6 @@ impl App {
     fn disegna(&mut self, ui: &mut Ui) {
         let tema = ui.tema;
         let (l, a) = ui.t.misure();
-        let lm = ui.t.testo("aero", MARGINE, 19., Stile::Marchio, tema.testo, Allinea::Inizio);
-        let lp = ui.t.testo(".", MARGINE + lm, 19., Stile::Marchio, tema.accento, Allinea::Inizio);
-        ui.nodo(id("marchio"), rett(MARGINE, 19., lm + lp, 28.), Ruolo::Immagine, "Aero", Extra::default());
         let cx = l / 2.;
         let al_lavoro = self.pagina == Pagina::Lavoro;
         match self.pagina.clone() {
@@ -323,13 +323,19 @@ impl App {
             ui.consuma();
         }
     }
-    /// Il mouse di Aero, il titolo e una frase. `esito`: finita bene, finita male, o non ancora.
+    /// Il nome di Aero, il titolo e una frase. `esito`: finita bene, finita male, o non ancora.
     fn testa(&self, ui: &mut Ui, cx: f32, titolo: &str, frase: &str, esito: Option<bool>) {
         let tema = ui.tema;
-        ui.t.sagoma(cx, 78., 1.08, &tema, 1.);
+        // A fine lavoro il punto del nome diventa il segno: è andata, oppure no.
+        let (la, lp) = (ui.t.largo("aero", Stile::Insegna), if esito.is_some() { 38. } else { ui.t.largo(".", Stile::Insegna) });
+        let (x0, y0) = ((cx - (la + lp) / 2.).round(), 88.);
+        ui.t.testo("aero", x0, y0, Stile::Insegna, tema.testo, Allinea::Inizio);
+        ui.nodo(id("marchio"), rett(x0, y0, la + lp, Stile::Insegna.riga()), Ruolo::Immagine, "Aero", Extra::default());
+        if esito.is_none() {
+            ui.t.testo(".", x0 + la, y0, Stile::Insegna, tema.accento, Allinea::Inizio);
+        }
         if let Some(bene) = esito {
-            // Il segno sta sul palmo, dove Aero scrive il DPI.
-            let (x, y) = (cx, 78. + 84. * 1.08);
+            let (x, y) = (x0 + la + 23., y0 + 71.);
             ui.t.cerchio(x, y, 15., if bene { tema.accento } else { tema.ambra });
             ui.t.icona(if bene { Icona::Spunta } else { Icona::Attenzione }, x - 10., y - 10., if bene { tema.su_accento } else { tema.sfondo });
         }

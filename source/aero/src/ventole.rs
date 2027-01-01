@@ -14,23 +14,54 @@ use std::sync::{Arc, Mutex};
 pub type Curva = [u8; 6];
 /// Il processore e fino a tre ventole del case. La pompa di un raffreddamento a liquido non si tocca mai.
 pub const TIPI: [u8; 4] = [0, 1, 2, 3];
-const GRADI: [u8; 3] = [40, 60, 75];
 const MANUALE: &str = "MANUAL";
 
-/// Sotto questa velocità non si scende: sono i minimi che ASUS accetta nel BIOS delle sue schede.
-pub fn minimo(tipo: u8) -> u8 {
-    if tipo == 0 { 20 } else { 60 }
+/// Sotto questa velocità una ventola può fermarsi: Aero non ci scende. Se la scheda vuole di più lo dice lei.
+pub const MINIMO: u8 = 20;
+/// I gradi fra cui stanno i tre punti: quelli che ASUS accetta nel suo BIOS.
+pub const GRADI: (u8, u8) = (20, 75);
+/// Una curva da cui partire, dalla velocità a riposo.
+pub fn curva_da(riposo: u8) -> Curva {
+    let r = riposo.clamp(MINIMO, 100);
+    [40, r, 60, (f32::from(r) + f32::from(100 - r) * 0.45).round() as u8, 75, 100]
 }
-/// Dalla velocità a riposo la curva intera: ferma lì fino a 40 gradi, al massimo già a 75.
-pub fn curva_da(tipo: u8, riposo: u8) -> Curva {
-    let r = riposo.clamp(minimo(tipo), 100);
-    let mezzo = f32::from(r) + f32::from(100 - r) * 0.45;
-    [GRADI[0], r, GRADI[1], mezzo.round() as u8, GRADI[2], 100]
+/// Sempre la stessa velocità. Il processore ai 75 gradi va comunque al massimo.
+pub fn fissa(tipo: u8, v: u8) -> Curva {
+    let v = v.clamp(MINIMO, 100);
+    [40, v, 70, v, 75, if tipo == 0 { 100 } else { v }]
 }
-/// Ciò che può arrivare alla scheda: calda vuol dire più veloce, mai sotto il minimo, al massimo prima dei 75 gradi.
-fn sicura(tipo: u8, c: &Curva) -> bool {
+pub fn e_fissa(tipo: u8, c: &Curva) -> bool {
+    *c == fissa(tipo, c[1])
+}
+/// Sposta un punto dove vuole la mano. I gradi restano in fila; se una velocità supera le vicine se le porta dietro,
+/// perché più caldo non può voler dire più lento. L'ultimo punto del processore resta al cento per cento.
+pub fn sposta_punto(tipo: u8, c: &Curva, i: usize, gradi: i32, velocita: i32) -> Curva {
+    let mut n = *c;
+    let (da, a) = (if i == 0 { GRADI.0 } else { c[2 * i - 2] + 1 }, if i == 2 { GRADI.1 } else { c[2 * i + 2] - 1 });
+    n[2 * i] = gradi.clamp(da.into(), a.max(da).into()) as u8;
+    let v = if tipo == 0 && i == 2 { 100 } else { velocita.clamp(MINIMO.into(), 100) as u8 };
+    for j in 0..3 {
+        let d = &mut n[2 * j + 1];
+        *d = match j.cmp(&i) {
+            std::cmp::Ordering::Less => (*d).min(v),
+            std::cmp::Ordering::Equal => v,
+            std::cmp::Ordering::Greater => (*d).max(v),
+        };
+    }
+    n
+}
+/// La stessa curva per un'altra ventola.
+pub fn adatta(tipo: u8, c: &Curva) -> Curva {
+    let mut n = *c;
+    if tipo == 0 {
+        n[5] = 100;
+    }
+    n
+}
+/// Ciò che può arrivare alla scheda: più caldo mai più lento, mai sotto il minimo, e il processore al massimo entro i 75 gradi.
+pub fn sicura(tipo: u8, c: &Curva) -> bool {
     let [t1, d1, t2, d2, t3, d3] = *c;
-    TIPI.contains(&tipo) && (20..=75).contains(&t1) && t1 < t2 && t2 < t3 && t3 <= 75 && d1 >= minimo(tipo) && d1 <= d2 && d2 <= d3 && d3 == 100
+    TIPI.contains(&tipo) && t1 >= GRADI.0 && t1 < t2 && t2 < t3 && t3 <= GRADI.1 && d1 >= MINIMO && d1 <= d2 && d2 <= d3 && d3 <= 100 && (tipo != 0 || d3 == 100)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,8 +92,7 @@ pub struct Ventola {
 pub enum Lavoro {
     /// Chiede il permesso a Windows e legge le ventole.
     Apri,
-    /// Ventola e velocità a riposo.
-    Metti(u8, u8),
+    Metti(u8, Curva),
     Rimetti(u8),
 }
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -98,7 +128,8 @@ fn riscrivi(s: &mut impl Scheda, tipo: u8, c: &ComEra) -> Result<(), String> {
     if s.regola(tipo)? == c.regola { Ok(()) } else { Err("vErrore".into()) }
 }
 
-fn metti(s: &mut impl Scheda, tipo: u8, c: &Curva) -> Result<(), String> {
+/// Dice se la scheda ha preso proprio quella curva, o se l'ha corretta lei.
+fn metti(s: &mut impl Scheda, tipo: u8, c: &Curva) -> Result<bool, String> {
     if !sicura(tipo, c) {
         return Err("valori".into());
     }
@@ -116,8 +147,10 @@ fn metti(s: &mut impl Scheda, tipo: u8, c: &Curva) -> Result<(), String> {
             s.metti_regola(tipo, &nuova)?;
         }
         s.metti_curva(tipo, &modo, c)?;
-        // Non basta che dica di sì: si rilegge.
-        if s.regola(tipo)? == nuova && s.curva(tipo, &modo)? == *c { Ok(()) } else { Err("vErrore".to_string()) }
+        // Non basta che dica di sì: si rilegge. Alcune schede alzano da sole ciò che per loro è troppo basso: va bene, e si dice.
+        let presa = s.curva(tipo, &modo)?;
+        let corretta = presa != *c;
+        if s.regola(tipo)? == nuova && (!corretta || (sicura(tipo, &presa) && Some(presa) != ora.curva)) { Ok(!corretta) } else { Err("vErrore".to_string()) }
     })();
     if let Err(e) = esito {
         let tornata = riscrivi(s, tipo, &ora).is_ok();
@@ -126,7 +159,7 @@ fn metti(s: &mut impl Scheda, tipo: u8, c: &Curva) -> Result<(), String> {
         }
         return Err(if tornata { "vErrore".into() } else { e });
     }
-    Ok(())
+    esito
 }
 
 fn rimetti(s: &mut impl Scheda, tipo: u8) -> Result<(), String> {
@@ -139,12 +172,12 @@ fn rimetti(s: &mut impl Scheda, tipo: u8) -> Result<(), String> {
 fn esegui(s: &mut impl Scheda, l: &Lavoro) -> Risposta {
     let esito = match l {
         Lavoro::Apri => Ok(()),
-        Lavoro::Metti(t, v) => metti(s, *t, &curva_da(*t, *v)),
+        Lavoro::Metti(t, c) => metti(s, *t, c).and_then(|uguale| if uguale { Ok(()) } else { Err("vCorretta".into()) }),
         Lavoro::Rimetti(t) if TIPI.contains(t) => rimetti(s, *t),
         Lavoro::Rimetti(_) => Err("valori".into()),
     };
     let ventole = leggi(s);
-    let errore = esito.err().map(|e| if ["vErrore", "valori"].contains(&e.as_str()) { e } else { "vNonRisponde".into() });
+    let errore = esito.err().map(|e| if ["vErrore", "vCorretta", "valori"].contains(&e.as_str()) { e } else { "vNonRisponde".into() });
     Risposta { errore: errore.or(ventole.is_empty().then(|| "vNessuna".into())), ventole }
 }
 
@@ -350,12 +383,14 @@ mod prove {
         ricordi: BTreeMap<u8, ComEra>,
         /// Dice di sì e non cambia nulla.
         bugiarda: bool,
+        /// Sotto questa velocità corregge lei.
+        alza: u8,
         senza_ricordi: bool,
         scritture: usize,
     }
     fn finta() -> Finta {
         let r = |a: u32, p: &str| Regola { modo: "PWM".into(), allarme: a, profilo: p.into(), sorgente: None };
-        Finta { v: [(0, (r(600, "STANDARD"), [20, 20, 70, 70, 75, 100])), (1, (r(200, "SILENT"), [40, 60, 60, 70, 70, 100]))].into(), ricordi: BTreeMap::new(), bugiarda: false, senza_ricordi: false, scritture: 0 }
+        Finta { v: [(0, (r(600, "STANDARD"), [20, 20, 70, 70, 75, 100])), (1, (r(200, "SILENT"), [40, 60, 60, 70, 70, 100]))].into(), ricordi: BTreeMap::new(), bugiarda: false, alza: 0, senza_ricordi: false, scritture: 0 }
     }
     impl Scheda for Finta {
         fn regola(&mut self, t: u8) -> Result<Regola, String> { self.v.get(&t).map(|v| v.0.clone()).ok_or("manca".into()) }
@@ -370,7 +405,7 @@ mod prove {
             self.scritture += 1;
             let v = self.v.get_mut(&t).ok_or("manca")?;
             if v.0.profilo != MANUALE { return Err("solo manuale".into()); }
-            if !self.bugiarda { v.1 = *c; }
+            if !self.bugiarda { v.1 = *c; for d in [1, 3, 5] { v.1[d] = v.1[d].max(self.alza); } }
             Ok(())
         }
         fn ricordo(&self, t: u8) -> Option<ComEra> { self.ricordi.get(&t).cloned() }
@@ -385,12 +420,22 @@ mod prove {
     fn ogni_curva_di_aero_e_sicura() {
         for t in TIPI {
             for v in 0..=255u8 {
-                let c = curva_da(t, v);
-                assert!(sicura(t, &c), "{t} {v} {c:?}");
+                assert!(sicura(t, &curva_da(v)) && sicura(t, &fissa(t, v)) && e_fissa(t, &fissa(t, v)), "{t} {v}");
+            }
+            // Dovunque porti la mano, e per quante volte, resta una curva che la scheda può avere.
+            let mut c = curva_da(40);
+            for n in 0..4000i32 {
+                let (i, g, v) = ((n * 7 % 3) as usize, n * 37 % 140 - 20, n * 53 % 160 - 30);
+                c = sposta_punto(t, &c, i, g, v);
+                assert!(sicura(t, &c), "{t} punto {i} a {g} gradi {v}%: {c:?}");
             }
         }
-        assert_eq!((curva_da(0, 0), curva_da(1, 0), curva_da(0, 100)), ([40, 20, 60, 56, 75, 100], [40, 60, 60, 78, 75, 100], [40, 100, 60, 100, 75, 100]));
-        for (t, c) in [(4, curva_da(0, 50)), (0, [40, 10, 60, 50, 75, 100]), (1, [40, 30, 60, 70, 75, 100]), (0, [40, 50, 60, 40, 75, 100]), (0, [40, 50, 60, 60, 85, 100]), (0, [60, 50, 40, 60, 75, 100]), (0, [40, 50, 60, 60, 75, 90])] {
+        // I punti si toccano con precisione, e chi sta in mezzo spinge le vicine.
+        assert_eq!(sposta_punto(1, &[40, 30, 60, 50, 75, 100], 1, 55, 20), [40, 20, 55, 20, 75, 100]);
+        assert_eq!(sposta_punto(1, &[40, 30, 60, 50, 75, 80], 0, 90, 90), [59, 90, 60, 90, 75, 90]);
+        assert_eq!((sposta_punto(1, &[40, 30, 60, 50, 75, 100], 2, 70, 60)[5], sposta_punto(0, &[40, 30, 60, 50, 75, 100], 2, 70, 60)[5]), (60, 100));
+        assert!(!e_fissa(0, &curva_da(40)) && adatta(0, &fissa(1, 50)) == fissa(0, 50));
+        for (t, c) in [(4, curva_da(50)), (0, [40, 10, 60, 50, 75, 100]), (1, [40, 50, 60, 40, 75, 100]), (0, [40, 50, 60, 60, 85, 100]), (0, [60, 50, 40, 60, 75, 100]), (0, [40, 50, 60, 60, 75, 90]), (1, [40, 50, 60, 60, 75, 101])] {
             assert!(!sicura(t, &c), "{t} {c:?}");
         }
     }
@@ -399,11 +444,11 @@ mod prove {
         let (prima, mut s) = (finta(), finta());
         let r = esegui(&mut s, &Lavoro::Apri);
         assert_eq!((r.ventole.len(), r.errore, s.scritture), (2, None, 0), "aprire legge soltanto");
-        let r = esegui(&mut s, &Lavoro::Metti(0, 35));
-        assert_eq!((r.errore, r.ventole[0].nostra, r.ventole[0].curva, r.ventole[1].nostra), (None, true, Some(curva_da(0, 35)), false));
+        let r = esegui(&mut s, &Lavoro::Metti(0, curva_da(35)));
+        assert_eq!((r.errore, r.ventole[0].nostra, r.ventole[0].curva, r.ventole[1].nostra), (None, true, Some(curva_da(35)), false));
         assert_eq!(s.v[&0].0.allarme, 600, "l'allarme resta il suo");
         // Cambiare ancora non perde com'era prima di Aero.
-        esegui(&mut s, &Lavoro::Metti(0, 80));
+        esegui(&mut s, &Lavoro::Metti(0, curva_da(80)));
         let r = esegui(&mut s, &Lavoro::Rimetti(0));
         assert_eq!((r.errore, r.ventole[0].nostra), (None, false));
         assert!(s.v == prima.v && s.ricordi.is_empty(), "profilo, allarme e curva di prima");
@@ -412,27 +457,32 @@ mod prove {
     fn se_la_scheda_non_accetta_torna_tutto_com_era() {
         let mut s = finta();
         s.bugiarda = true;
-        assert_eq!(esegui(&mut s, &Lavoro::Metti(1, 70)).errore.as_deref(), Some("vErrore"));
+        assert_eq!(esegui(&mut s, &Lavoro::Metti(1, curva_da(70))).errore.as_deref(), Some("vErrore"));
         assert!(s.v == finta().v && s.ricordi.is_empty());
+        // Una scheda che alza da sola le velocità basse: la curva che vale è la sua, e si vede.
+        let mut s = finta();
+        s.alza = 60;
+        let r = esegui(&mut s, &Lavoro::Metti(1, curva_da(30)));
+        assert_eq!((r.errore.as_deref(), r.ventole[1].curva, r.ventole[1].nostra), (Some("vCorretta"), Some([40, 60, 60, 62, 75, 100]), true));
         // Senza poter salvare com'era non si scrive nulla.
         let mut s = finta();
         s.senza_ricordi = true;
-        assert_eq!((esegui(&mut s, &Lavoro::Metti(0, 50)).errore.as_deref(), s.scritture), (Some("vErrore"), 0));
+        assert_eq!((esegui(&mut s, &Lavoro::Metti(0, curva_da(50))).errore.as_deref(), s.scritture), (Some("vErrore"), 0));
         // Una ventola che non c'è, e la pompa.
         let mut s = finta();
-        assert_eq!(esegui(&mut s, &Lavoro::Metti(3, 50)).errore.as_deref(), Some("vNonRisponde"));
-        assert_eq!((esegui(&mut s, &Lavoro::Metti(4, 50)).errore.as_deref(), esegui(&mut s, &Lavoro::Rimetti(4)).errore.as_deref(), s.scritture), (Some("valori"), Some("valori"), 0));
+        assert_eq!(esegui(&mut s, &Lavoro::Metti(3, curva_da(50))).errore.as_deref(), Some("vNonRisponde"));
+        assert_eq!((esegui(&mut s, &Lavoro::Metti(4, curva_da(50))).errore.as_deref(), esegui(&mut s, &Lavoro::Rimetti(4)).errore.as_deref(), s.scritture), (Some("valori"), Some("valori"), 0));
         s.v.clear();
         assert_eq!(esegui(&mut s, &Lavoro::Apri).errore.as_deref(), Some("vNessuna"));
     }
     #[test]
     fn una_scelta_fatta_nel_bios_diventa_il_nuovo_com_era() {
         let mut s = finta();
-        esegui(&mut s, &Lavoro::Metti(0, 35));
+        esegui(&mut s, &Lavoro::Metti(0, curva_da(35)));
         // Qualcuno entra nel BIOS e sceglie un altro profilo.
         s.v.get_mut(&0).unwrap().0.profilo = "TURBO".into();
         assert!(!leggi(&mut s)[0].nostra);
-        esegui(&mut s, &Lavoro::Metti(0, 50));
+        esegui(&mut s, &Lavoro::Metti(0, curva_da(50)));
         esegui(&mut s, &Lavoro::Rimetti(0));
         assert_eq!(s.v[&0].0.profilo, "TURBO");
     }

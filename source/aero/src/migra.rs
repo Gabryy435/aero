@@ -523,7 +523,7 @@ impl crate::app::App {
             ui.consuma();
             self.benvenuto = false;
             // Da qui in poi le preferenze esistono, e il benvenuto non torna.
-            self.cambia_pref(|p| p.first_steps = true);
+            self.cambia_pref(|p| (p.first_steps, p.seen_version) = (true, crate::novita::DI.into()));
         }
         ui.t.fine_velo();
     }

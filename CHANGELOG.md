@@ -12,17 +12,24 @@ Versions are `major.minor.patch`: patch for fixes, minor for new things, major w
 - BHOP: a single notch of the wheel does not count unless another one follows within a time you choose, from 100 to 1000 ms. Shown only if the mouse firmware has it
 - The wheel of the drawn mouse turns with the real one, up when you scroll up and down when you scroll down
 - Keep G HUB or Armoury Crate closed for good, also after a restart. Windows asks for your permission once. Turn the switch off and everything is back as it was. The ASUS lighting service is left alone, Aura Sync needs it
-- A page for ASUS motherboards: model and BIOS, a link to the support page, the Windows power plan, and the speed of each fan
+- ASUS motherboards are on the Home page, with their BIOS, support page and Windows power plan. Each fan has its own curve: drag three points on the graph, or type degrees and percent, or keep one fixed speed. One click copies it to the others
+- After an update Aero shows once what is new. You find it again in Settings, General, or by searching
+
+**Better**
+
+- Animations and dragging follow the screen, up to 180 frames per second. They used to stop at 60
+- The installer shows the name of Aero instead of a drawn mouse
 
 **Fixed**
 
+- Changing the keyboard profile with Fn and A, S, D, F, G or H brings the lighting of that profile back at once, also with Aura Sync. Before, Aero kept painting the old one
 - The Enter key has the same raised look as all the others
 - Changing style quickly no longer leaves the previous ones showing through: only the last one is visible
 - Blur and opacity of Liquid Glass now make a clear difference along their whole range
 
 **Good to know**
 
-- Fan control is new and has not been tried on a real board yet: it uses the door ASUS itself puts in Windows. Aero never goes below 20% for the processor and 60% for the case, always reaches 100% at 75 °C, reads back what it wrote, and puts everything back if the board refuses
+- Fan control is new and has not been tried on a real board yet: it uses the door ASUS itself puts in Windows. fans never go below 20%, the processor fan always reaches 100% by 75 °C, Aero reads back what it wrote, shows it if the board corrected it, and puts everything back if the board refuses
 - Fan rpm and temperatures are not shown: these boards give them only to a system driver, and Aero installs none
 
 ## 1.2.0-beta

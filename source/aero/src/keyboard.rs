@@ -225,6 +225,15 @@ impl Frame {
         matches!(self.effect.as_str(), "reactive" | "ripple") && self.brightness > 0
     }
 
+    /// The same lighting where only Aura paints: effects that answer to the keys do not exist there, the color stays.
+    fn for_aura(&self) -> Frame {
+        let mut f = self.clone();
+        if !effects("aura").contains(&f.effect.as_str()) {
+            f.effect = "static".into();
+        }
+        f
+    }
+
     /// What the controller runs for this frame. "Off" is sent as black, static.
     fn running_effect(&self) -> &str {
         if self.brightness == 0 {
@@ -344,7 +353,7 @@ impl Connected {
         true
     }
 
-    /// Another profile, chosen here or with Fn and a number, brings its own lighting: what was
+    /// Another profile, chosen here or with Fn and a letter, brings its own lighting: what was
     /// accepted before no longer describes the keys.
     fn follow_profile(&mut self, active: Option<u8>) {
         let Some(p) = active.filter(|p| self.seen != Some(*p)) else { return };
@@ -479,6 +488,11 @@ impl Controller {
         }
     }
 
+    /// There is one keyboard, and it can be asked about itself.
+    pub fn present(&self) -> bool {
+        self.device.as_ref().is_some_and(|k| k.hid_available && k.status != "ambiguous")
+    }
+
     /// Aura is under Aero's control: the effect has to be painted, window open or not.
     pub fn aura_in_control(&self) -> bool {
         self.aura.has_control()
@@ -582,6 +596,43 @@ impl Controller {
             device.following = sent;
         }
         sent
+    }
+
+    /// Fn and a letter on the keyboard change its profile, and it does not tell anyone: Aero asks now and then. The lighting
+    /// remembered for the new one comes back by itself, painted by Aero or by Aura, window open or not.
+    /// Returns whether something changed.
+    pub fn follow_keyboard(&mut self) -> bool {
+        let Some(k) = self.device.as_mut().filter(|k| k.hid_available && k.status != "ambiguous") else { return false };
+        let Ok(reading) = self.usb.probe(&k.instance) else { return false };
+        let Some(now) = self.usb.active().filter(|p| k.seen.is_some_and(|s| s != *p)) else {
+            k.seen = k.seen.or(self.usb.active());
+            return false;
+        };
+        if self.aura.has_control() {
+            // The frame Aura paints is this one: changing it is enough, nothing is asked of the ASUS side.
+            k.seen = Some(now);
+            if let Some(f) = k.profiles.get(&now) {
+                k.accepted = Some(Choice { provider: "aura".into(), frame: f.for_aura() });
+                k.saved = k.accepted.clone();
+                self.last_frame.clear();
+            }
+            return true;
+        }
+        // What was being painted belongs to the profile just left: let go without writing it back.
+        if self.streaming.take().is_some() {
+            self.usb.end_direct();
+        }
+        self.shown.0.clear();
+        k.following = false;
+        k.reported = reading;
+        k.accepted = None;
+        k.stored = false;
+        k.status = "ready".into();
+        k.follow_profile(Some(now));
+        if self.read_only || k.restore(&*self.usb).is_ok() {
+            self.forget_painting();
+        }
+        true
     }
 
     /// Hands the animation back to the keyboard's own effect.
@@ -768,7 +819,7 @@ impl Controller {
             return Ok(());
         }
         if matches!(command, "saveKeyboardLighting" | "setKeyboardProfile") {
-            if self.aura.has_control() || !k.hid_available || k.status == "ambiguous" {
+            if !k.hid_available || k.status == "ambiguous" || (self.aura.has_control() && command == "saveKeyboardLighting") {
                 return Err("usbBusy".into());
             }
             if command == "saveKeyboardLighting" {
@@ -777,6 +828,12 @@ impl Controller {
                 return Ok(());
             }
             let profile = payload["profile"].as_u64().filter(|p| (1..=6).contains(p)).ok_or("invalidValues")?;
+            if self.aura.has_control() {
+                k.seen = k.seen.or(self.usb.active());
+                self.usb.profile(&k.instance, profile as u8).map_err(normalize_error)?;
+                self.follow_keyboard();
+                return Ok(());
+            }
             k.follow_profile(self.usb.active());
             k.reported = self.usb.profile(&k.instance, profile as u8).map_err(normalize_error)?;
             // The profile brings its own lighting: the last command no longer describes it.
@@ -1175,7 +1232,7 @@ mod tests {
         go(&mut desk, 6);
         assert_eq!((desk.light()["accepted"]["effect"].clone(), desk.light()["profile"].clone()), (json!("breathing"), json!(6)));
         assert_eq!(desk.log().last().unwrap().split(' ').next_back(), Some("breathing"), "and the keyboard gets them");
-        // Fn and a number on the keyboard: Aero finds out when it next asks.
+        // Fn and a letter on the keyboard: Aero finds out when it next asks.
         desk.bench.world().profile = Some(2);
         { let id = desk.keyboard()["id"].clone(); desk.send("getKeyboardLighting", json!({"keyboardId": id})) }.unwrap();
         assert_eq!((desk.light()["accepted"].clone(), desk.light()["saved"]["effect"].clone()), (Value::Null, json!("wave")));
@@ -1293,6 +1350,38 @@ mod tests {
         desk.set("hid", "static").unwrap();
     }
 
+    /// Fn and a letter: Aero notices by itself, lets go of the old colors without writing them, and brings the new ones.
+    #[test]
+    fn a_profile_changed_on_the_keyboard_brings_its_lighting() {
+        let mut desk = Desk::new("fn-profile");
+        desk.bench.world().profile = Some(1);
+        desk.set("hid", "breathing").unwrap();
+        let go = |desk: &mut Desk, n: u8| { let id = desk.keyboard()["id"].clone(); desk.send("setKeyboardProfile", json!({"keyboardId": id, "profile": n})) }.unwrap();
+        go(&mut desk, 2);
+        desk.set("hid", "wave").unwrap();
+        let paint = |desk: &mut Desk| desk.controller.as_mut().unwrap().stream(&mut |_| vec![[1, 2, 3, 4]]);
+        let follow = |desk: &mut Desk| desk.controller.as_mut().unwrap().follow_keyboard();
+        assert!(paint(&mut desk) && !follow(&mut desk), "nothing changed");
+        let before = desk.log().len();
+        desk.bench.world().profile = Some(1);
+        assert!(follow(&mut desk) && !follow(&mut desk));
+        assert_eq!((desk.light()["accepted"]["effect"].clone(), desk.light()["profile"].clone()), (json!("breathing"), json!(1)));
+        assert!(desk.log()[before..].iter().all(|l| !l.contains("wave")), "the lighting just left is not written over the new profile: {:?}", desk.log());
+        // A profile Aero knows nothing about keeps the keyboard's own lighting.
+        desk.bench.world().profile = Some(4);
+        assert!(follow(&mut desk));
+        assert!(desk.light()["accepted"].is_null() && desk.light()["profile"] == 4);
+        // The same while Aura paints, where the effects that answer to the keys become their color.
+        desk.bench.world().profile = Some(2);
+        follow(&mut desk);
+        desk.set("hid", "reactive").unwrap();
+        desk.set("aura", "cycle").unwrap();
+        desk.bench.world().profile = Some(1);
+        assert!(follow(&mut desk));
+        assert_eq!((desk.light()["accepted"]["effect"].clone(), desk.light()["accepted"]["provider"].clone()), (json!("breathing"), json!("aura")));
+        go(&mut desk, 2);
+        assert_eq!((desk.light()["accepted"]["effect"].clone(), desk.light()["profile"].clone()), (json!("static"), json!(2)));
+    }
     #[test]
     fn aura_paints_every_device_and_only_what_changed() {
         let mut desk = Desk::new("aura-paint");

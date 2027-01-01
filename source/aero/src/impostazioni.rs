@@ -11,7 +11,7 @@ use crate::tema::{EDIZIONI, SFONDI, Segno, Stile, TONDO, TONDO_GRUPPO, TONDO_VOC
 use crate::ui::*;
 
 /// Le voci stanno in alto, in fila, come le pagine di un dispositivo.
-pub const PAGINE: [&str; 5] = ["aspetto", "vetroNome", "generali", "lingua", "schedaMadre"];
+pub const PAGINE: [&str; 4] = ["aspetto", "vetroNome", "generali", "lingua"];
 const RIGA: f32 = 64.;
 
 /// I programmi che Aero sa tenere chiusi, con nome e spiegazione della riga.
@@ -44,7 +44,6 @@ impl App {
             0 => io.pagina_aspetto(ui, q),
             1 => io.pagina_vetro(ui, q),
             2 => io.pagina_generali(ui, q),
-            4 if io.scheda.is_some() => io.pagina_scheda(ui, q),
             _ => io.pagina_lingua(ui, q),
         });
     }
@@ -503,6 +502,11 @@ impl App {
             self.effetti.push(Effetto::Aggiorna(l));
         }
         let frase = self.aggiornamento.frase();
+        let ln = ui.larghezza_pulsante(t("novita"));
+        if ui.pulsante(id("apri novita"), rett(q.destra() - lp - 8. - ln, q.cy() - 20., ln, 40.), t("novita"), Peso::Secondario, false) {
+            self.apri_novita(ui);
+        }
+        let lp = lp + 8. + ln;
         ui.etichetta(rett(q.x, q.y, q.l - lp - 16., q.a), t("aggVersione"), &frase, 1.);
         ui.nodo(id("stato aggiornamenti"), rett(q.x, q.cy(), q.l - lp - 16., 20.), Ruolo::Stato, &frase, Extra::default());
         let q = q.sposta(0., RIGA);

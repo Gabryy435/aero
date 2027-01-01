@@ -1291,6 +1291,35 @@ mod prove {
         esegui(Path::new("target/solo"), Some(&quali));
     }
 
+    /// Le novità si vedono una volta: chiuse, la versione resta scritta e sotto si torna a lavorare.
+    #[test]
+    fn le_novita_si_leggono_una_volta() {
+        let mut b = Banco::nuovo(1240., 780., 1.);
+        b.app.sezione = Sezione::Impostazioni;
+        b.app.novita = true;
+        b.posa();
+        // Sotto non si tocca niente finché sono aperte.
+        let sotto = b.s.nodo(id("scheda imp") ^ ((2 + 7) << 8)).map(|n| n.r).unwrap();
+        b.punta(sotto.cx(), sotto.cy());
+        b.evento(Evento::Giu(1, false));
+        b.evento(Evento::Su(1));
+        assert_eq!((b.app.pagina_imp, b.app.novita), (0, true));
+        b.clic(id("novita fatto"));
+        assert!(!b.app.novita);
+        let scritta = b.app.effetti.iter().any(|e| matches!(e, Effetto::Preferenze(p) if p.seen_version == crate::novita::DI));
+        assert!(scritta);
+        b.posa();
+        assert!(b.s.nodo(id("novita fatto")).is_none());
+        // Si ritrovano dalle impostazioni, e si chiudono con Esc.
+        b.app.pagina_imp = 2;
+        b.posa();
+        b.s.nodo(id("apri novita")).expect("il tasto delle novità");
+        b.app.novita = true;
+        b.posa();
+        b.tasto(tasti::ESC);
+        assert!(!b.app.novita);
+    }
+
     /// Gli interruttori nuovi chiedono proprio quello che c'è scritto accanto, e una volta sola.
     #[test]
     fn bhop_ventole_e_programmi_chiedono_il_giusto() {
@@ -1319,19 +1348,49 @@ mod prove {
             b.clic(idn("blocca", 1 - i));
             assert!(chiesti(&mut b).is_empty());
         }
-        // Le ventole.
+        // Le ventole: dalla Home alla pagina, il permesso, poi chi decide.
+        let v = |tipo, nostra| crate::ventole::Ventola { tipo, profilo: "STANDARD".into(), curva: Some(crate::ventole::curva_da(40)), nostra };
+        let pronte = || crate::ventole::Quadro { aperta: true, ventole: vec![v(0, true), v(1, false), v(2, true)], ..Default::default() };
         let mut b = Banco::nuovo(1240., 780., 1.);
-        (b.app.sezione, b.app.pagina_imp) = (Sezione::Impostazioni, 4);
+        b.app.sezione = Sezione::Home;
+        b.posa();
+        assert!(b.s.nodo(id("apri scheda")).is_none(), "senza una scheda ASUS non c'è niente da aprire");
         b.app.scheda = Some(crate::scheda_madre::Scheda { nome: "PRIME Z370-P".into(), bios: "BIOS 3004".into() });
+        b.clic(id("apri scheda"));
+        assert_eq!(b.app.sezione, Sezione::Scheda);
+        chiesti(&mut b);
         b.clic(id("apri ventole"));
         assert!(matches!(chiesti(&mut b)[..], [Effetto::Ventole(Lavoro::Apri)]));
-        let v = |tipo, nostra| crate::ventole::Ventola { tipo, profilo: "STANDARD".into(), curva: Some(crate::ventole::curva_da(tipo, 50)), nostra };
-        let pronte = || crate::ventole::Quadro { aperta: true, ventole: vec![v(0, true), v(1, false)], ..Default::default() };
-        for (k, atteso) in [(idn("ventola", 0) ^ 0x51, Lavoro::Rimetti(0)), (idn("ventola", 1) ^ 0x51, Lavoro::Metti(1, 70))] {
-            b.app.ventole = pronte();
-            b.clic(k);
-            assert!(chiesti(&mut b).iter().any(|e| matches!(e, Effetto::Ventole(l) if *l == atteso)), "{atteso:?}");
+        let lavori = |b: &mut Banco| std::mem::take(&mut b.app.effetti).into_iter().filter_map(|e| if let Effetto::Ventole(l) = e { Some(l) } else { None }).collect::<Vec<_>>();
+        b.app.ventole = pronte();
+        b.clic(id("modo ventola") ^ (7 << 8));
+        assert_eq!(lavori(&mut b), [Lavoro::Rimetti(0)]);
+        b.app.ventole = pronte();
+        b.clic(id("modo ventola") ^ ((2 + 7) << 8));
+        assert_eq!(lavori(&mut b), [Lavoro::Metti(0, crate::ventole::fissa(0, 67))]);
+        // Trascinare un punto: segue la mano, e alla scheda si parla una volta sola, quando la si lascia.
+        b.app.ventole = pronte();
+        b.posa();
+        let r = b.s.nodo(idn("punto ventola", 1)).unwrap().r;
+        b.punta(r.cx() + 4., r.cy() - 3.);
+        b.evento(Evento::Giu(1, false));
+        for p in 1..=10 {
+            b.punta(r.cx() + 4. + 5. * p as f32, r.cy() - 3. - 4. * p as f32);
         }
+        assert!(lavori(&mut b).is_empty());
+        let c = b.app.curva_mano.unwrap().2;
+        b.evento(Evento::Su(1));
+        assert_eq!(lavori(&mut b), [Lavoro::Metti(0, c)]);
+        assert!(c[2] > 60 && c[3] > 67 && crate::ventole::sicura(0, &c), "{c:?}");
+        // Dalla tastiera, e scrivendo il numero.
+        b.app.ventole = pronte();
+        b.posa();
+        b.s.fuoco = Some(idn("punto ventola", 0));
+        b.tasto(tasti::GIU);
+        assert_eq!(lavori(&mut b), [Lavoro::Metti(0, [40, 39, 60, 67, 75, 100])]);
+        b.app.ventole = pronte();
+        b.clic(id("copia ventole"));
+        assert_eq!(lavori(&mut b), [1, 2].map(|t| Lavoro::Metti(t, crate::ventole::curva_da(40))));
     }
 
     /// La rotella disegnata gira come quella vera: su porta in su le scanalature, giù le porta in giù, e poi si ferma.
@@ -1735,12 +1794,12 @@ mod prove {
         }
         b.evento(Evento::Su(1));
         applica(&mut b);
-        assert_eq!(b.app.pref.layout.visibili("home"), [1, 0]);
+        assert_eq!(b.app.pref.layout.visibili("home"), [1, 0, 2]);
         // Dalla tastiera del PC: freccia in su, e torna com'era.
         b.s.fuoco = Some(voce("home", 0));
         b.tasto(tasti::SU);
         applica(&mut b);
-        assert_eq!(b.app.pref.layout.visibili("home"), [0, 1]);
+        assert_eq!(b.app.pref.layout.visibili("home"), [0, 1, 2]);
         // Nascondere Macro: sparisce dalle pagine del mouse, ma la ricerca la trova ancora.
         let macro_ = b.s.nodo(voce("schede", 2) ^ 5).expect("l'interruttore di Macro").id;
         b.s.fuoco = Some(macro_);
@@ -2923,6 +2982,53 @@ mod prove {
         }
     }
 
+    /// Quanto costa ogni immagine di un'animazione vera, a tutto schermo e con le impostazioni più pesanti: su uno schermo
+    /// da 180 Hz ce ne stanno 5,5 millisecondi. Ogni immagine aspetta che la scheda video abbia finito.
+    #[test]
+    #[ignore = "misura, non verifica"]
+    fn peso_delle_animazioni() {
+        let _turno = Turno::prendi();
+        let clic = |b: &mut Banco, k| { let r = b.s.nodo(k).unwrap().r; b.punta(r.cx(), r.cy()); b.evento(Evento::Giu(1, false)); b.evento(Evento::Su(1)); };
+        let gesti: [(&str, Sezione, &dyn Fn(&mut Banco)); 8] = [
+            ("Home, passa su un pulsante", Sezione::Home, &|b| { let r = b.s.nodo(idn("modifica", 0)).unwrap().r; b.punta(r.cx(), r.cy()); }),
+            ("Home, apre il mouse", Sezione::Home, &|b| clic(b, idn("modifica", 0))),
+            ("Home, apre la tastiera", Sezione::Home, &|b| clic(b, id("apri tastiera"))),
+            ("Home, apre la scheda madre", Sezione::Home, &|b| clic(b, id("apri scheda"))),
+            ("Home, va a Impostazioni", Sezione::Home, &|b| b.app.vai(Sezione::Impostazioni)),
+            ("Impostazioni, cambia scheda", Sezione::Impostazioni, &|b| clic(b, id("scheda imp") ^ ((1 + 7) << 8))),
+            ("apre la ricerca", Sezione::Home, &|b| clic(b, id("comandi"))),
+            ("apre il layout", Sezione::Home, &|b| clic(b, id("layout in alto"))),
+        ];
+        for (nome, s, gesto) in gesti {
+            let mut b = Banco::nuovo(1536., 815., 1.25);
+            b.tema = TEMI.iter().position(|t| t.edizione == "Emerald" && t.scuro).unwrap();
+            b.app.pref.edition = "Emerald".into();
+            (b.app.pref.glass_blur, b.app.pref.glass_opacity, b.app.pref.glass_tone) = (0, 100, "dark".into());
+            b.app.luci.tastiera = Some(super::tastiera_di_prova());
+            b.app.scheda = Some(crate::scheda_madre::Scheda { nome: "PRIME Z370-P".into(), bios: "BIOS 3004".into() });
+            b.app.sezione = s;
+            b.app.adotta_luci();
+            b.posa();
+            b.posa();
+            let _ = b.t.pixel();
+            gesto(&mut b);
+            let (mut cpu, mut tutto) = (vec![], vec![]);
+            for _ in 0..120 {
+                b.s.ora += 1000. / 180.;
+                b.s.in_moto = false;
+                let t = std::time::Instant::now();
+                b.t.muta = false;
+                b.passata(Evento::Nessuno);
+                cpu.push(t.elapsed().as_secs_f64() * 1000.);
+                b.t.aspetta();
+                tutto.push(t.elapsed().as_secs_f64() * 1000.);
+                if !b.s.in_moto { break; }
+            }
+            let dice = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); format!("mezzo {:4.1}  al 90% {:4.1}  peggio {:5.1}", v[v.len() / 2], v[v.len() * 9 / 10], v[v.len() - 1]) };
+            println!("{nome:<30} {:3} immagini   processore {}   con la scheda video {}", tutto.len(), dice(&mut cpu), dice(&mut tutto));
+        }
+    }
+
     /// Dopo un gesto, per quanto Aero continua a ridisegnare, e quando l'immagine ha smesso davvero di cambiare.
     #[test]
     #[ignore = "misura, non verifica"]
@@ -3708,11 +3814,16 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
             }
         });
     }
-    for (n, aperta) in [("scheda-madre", false), ("scheda-madre-ventole", true)] {
+    for (n, aperta, quale) in [("scheda-madre", false, 0u8), ("scheda-madre-ventole", true, 0), ("scheda-madre-bios", true, 1), ("scheda-madre-fissa", true, 2), ("home-tre", false, 9)] {
         con(n, &|b| {
-            (b.app.sezione, b.app.pagina_imp) = (Sezione::Impostazioni, 4);
+            b.app.sezione = if quale == 9 { Sezione::Home } else { Sezione::Scheda };
+            b.app.ventola_qui = quale;
+            if quale == 9 {
+                b.app.luci.tastiera = Some(tastiera_di_prova());
+                b.app.adotta_luci();
+            }
             b.app.scheda = Some(crate::scheda_madre::Scheda { nome: "PRIME Z370-P".into(), bios: "BIOS 3004 · 2021-07-12".into() });
-            let v = |tipo, profilo: &str, nostra| crate::ventole::Ventola { tipo, profilo: profilo.into(), curva: Some(crate::ventole::curva_da(tipo, 45)), nostra };
+            let v = |tipo, profilo: &str, nostra| crate::ventole::Ventola { tipo, profilo: profilo.into(), curva: Some(if tipo == 2 { crate::ventole::fissa(2, 65) } else { [38, 34, 58, 62, 73, 100] }), nostra };
             b.app.ventole = crate::ventole::Quadro { aperta, ventole: if aperta { vec![v(0, "MANUAL", true), v(1, "STANDARD", false), v(2, "MANUAL", true)] } else { vec![] }, ..Default::default() };
         });
     }
@@ -4240,6 +4351,7 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
         b.app.adotta_luci();
         b.app.armoury.0 = true;
     });
+    con("novita", &|b| b.app.novita = true);
     con("benvenuto", &|b| {
         b.app.benvenuto = true;
         b.app.sorgenti = Some((true, false));

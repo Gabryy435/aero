@@ -51,6 +51,8 @@ const T_LUCI: usize = 3;
 const T_SCALDA: usize = 5;
 pub struct Avvio {
     pub tempi: Option<(PathBuf, Vec<(f64, u32, f64, bool)>)>,
+    /// Nelle misure: come se lo schermo andasse a questa velocità.
+    pub finti_hz: Option<u32>,
     pub dati: PathBuf,
     pub verticale: bool,
     pub sola_lettura: bool,
@@ -72,6 +74,10 @@ struct Finestra {
     /// Lo sfondo si sta muovendo.
     muove: bool,
     metronomo: Option<crate::metronomo::Metronomo>,
+    /// Quanti millisecondi di lavoro chiede un'immagine, in media, e ogni quanti passi dello schermo se ne fa una.
+    finti_hz: Option<u32>,
+    costo: f32,
+    ogni: u32,
     /// Solo nelle prove: quando è uscita ogni immagine, a che passo dello schermo, quanto è costata, e se era in movimento.
     tempi: Option<(PathBuf, Vec<(f64, u32, f64, bool)>)>,
     /// Immagini al secondo dello schermo, e quante volte si è rifatta la sola tastiera.
@@ -217,7 +223,7 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
         let nascosta = a.all_accesso && pref.start_minimized && !a.verticale && a.foto.is_none();
         let nel_vassoio = nascosta && pref.minimize_tray;
         let mut f = Finestra {
-            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, ventole: Default::default(), isolata: a.separata || a.verticale || a.sola_lettura,
+            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), finti_hz: a.finti_hz, costo: 2., ogni: 1, tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app.novita = !nuovo && !(a.separata || a.verticale || a.sola_lettura) && app.pref.seen_version != crate::novita::DI; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, ventole: Default::default(), isolata: a.separata || a.verticale || a.sola_lettura,
             chiude: false, vassoio: false, segue: false, mosso: false, rotella: None, foglio_da: 0., a_zone: false, zone: Default::default(), in_ritmo: false, testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
         };
         if !f.isolata {
@@ -293,6 +299,20 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
 /// Ogni quanto si rifà ciò che si muove da solo: sessanta immagini al secondo, regolari.
 /// L'ora da mostrare, dopo `prima`, quando l'orologio segna `vera`: se è passato all'incirca un numero intero di passi
 /// dello schermo si avanza di quei passi esatti, riprendendo piano il ritardo; altrimenti vale l'orologio.
+fn al_secondo(hz: u32, quante: f32) -> u32 {
+    ((hz as f32 / quante).round() as u32).max(1)
+}
+/// Ogni quanti passi dello schermo fare un'immagine di un'animazione. Tutti, finché il lavoro occupa al massimo due terzi del
+/// tempo; se no uno ogni due, e così via, mai sotto le 60 al secondo. Per tornare più svelti serve un po' di margine: un
+/// ritmo che va e viene si vede più di uno lento.
+fn passi_per_immagine(hz: u32, costo: f32, ora: u32) -> u32 {
+    let passo = 1000. / hz.max(30) as f32;
+    // Oltre le 180 al secondo l'occhio non guadagna niente.
+    let (pochi, tanti) = (al_secondo(hz, 180.), al_secondo(hz, 60.));
+    let serve = |quota: f32| (pochi..=tanti).find(|n| costo <= passo * *n as f32 * quota).unwrap_or(tanti);
+    let (largo, stretto) = (serve(0.66), serve(0.5));
+    if largo > ora { largo } else { ora.min(stretto).clamp(pochi, tanti) }
+}
 fn a_tempo(prima: f64, vera: f64, passo: f64) -> f64 {
     let passati = (vera - prima) / passo;
     let n = passati.round();
@@ -300,7 +320,7 @@ fn a_tempo(prima: f64, vera: f64, passo: f64) -> f64 {
 }
 
 /// Fermi finché non arriva un messaggio. Mentre qualcosa si muove si va al ritmo giusto e non un'immagine di più:
-/// su uno schermo da 144 Hz o più ne basta una ogni due, tranne quando la mano sta trascinando.
+/// il ritmo lo decide `battito`.
 fn ciclo() -> i32 {
     let metronomo = con(|f| f.metronomo.as_ref().map(crate::metronomo::Metronomo::segnale)).flatten();
     let mut m = MSG::default();
@@ -532,6 +552,7 @@ impl Finestra {
         }
         self.batti();
         let inizio = crate::luci::orologio() * 1000.;
+        let partenza = std::time::Instant::now();
         let tema = self.tema();
         // Prima di un clic o di un tasto si finisce il movimento che lo precede: l'ordine resta quello della mano.
         if std::mem::take(&mut self.mosso) && e != Evento::Muovi {
@@ -557,6 +578,12 @@ impl Finestra {
         }
         if self.s.ridisegna || self.a_zone && !self.s.in_moto {
             self.s.muove_tutto();
+        }
+        if let Some(p) = self.tela.as_ref().and_then(|t| t.pronta) {
+            // Una pagina che si apre per la prima volta costa molto più delle immagini che seguono: conta poco.
+            let c = (p.saturating_duration_since(partenza).as_secs_f32() * 1000.).min(12.);
+            self.costo += (c - self.costo) * 0.15;
+            self.ogni = passi_per_immagine(self.hz, self.costo, self.ogni);
         }
         self.sveglia();
         if let Some((_, v)) = &mut self.tempi {
@@ -613,11 +640,10 @@ impl Finestra {
     }
     /// Ogni quanti passi dello schermo si cambia immagine. Lo decide lo schermo stesso, non un orologio a parte: due
     /// orologi che non vanno a tempo fanno durare un'immagine più dell'altra, e il movimento sembra a scatti anche se
-    /// le immagini al secondo sono tante. Chi trascina vede ogni passo; il resto va fra 60 e 120 al secondo.
+    /// le immagini al secondo sono tante. Un'animazione o una mano che trascina vedono ogni passo, se il PC ci sta dentro
+    /// comodo; lo sfondo e la tastiera, che si muovono sempre, vanno a 60.
     fn battito(&self) -> u32 {
-        // Chi trascina vede novanta immagini al secondo o più: oltre l'occhio non guadagna niente e la scheda video lavora il doppio.
-        if self.s.attivo.is_some() { return ((self.hz as f32 / 90.).round() as u32).clamp(1, 4) }
-        ((self.hz as f32 / 60.).round() as u32).clamp(1, 4)
+        if self.s.in_moto || self.mosso || self.s.attivo.is_some() || self.rotella.is_some() { self.ogni } else { al_secondo(self.hz, 60.) }
     }
     /// L'istante di questa immagine. In movimento cade sempre su un passo intero dello schermo: chi disegna può partire un
     /// millisecondo prima o dopo, ma ciò che si muove avanza ogni volta della stessa misura.
@@ -637,10 +663,16 @@ impl Finestra {
         self.batti();
         let Some(t) = &mut self.tela else { return true };
         self.giri = self.giri.wrapping_add(1);
-        self.app.leggero(t, &mut self.s, self.giri.is_multiple_of(2)).unwrap_or(false)
+        self.app.leggero(t, &mut self.s, true).unwrap_or(false)
     }
     /// Quante immagini al secondo mostra lo schermo su cui sta la finestra.
     fn leggi_hz(&mut self) {
+        if let Some(hz) = self.finti_hz {
+            self.hz = hz;
+            if let Some(m) = &self.metronomo { m.dove(0, hz) }
+            if let Some(t) = &mut self.tela { t.attesa = 0 }
+            return;
+        }
         unsafe {
             let mut i = MONITORINFOEXW::default();
             i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
@@ -1706,6 +1738,16 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
 
 #[cfg(test)]
 mod prove {
+    #[test]
+    fn il_ritmo_segue_lo_schermo_e_il_lavoro() {
+        use super::passi_per_immagine as p;
+        // A 180 Hz: leggera a ogni passo, media a 90 al secondo, pesante a 60 e mai meno.
+        assert_eq!([2., 3.5, 5., 9., 40.].map(|c| p(179, c, 1)), [1, 1, 2, 3, 3]);
+        assert_eq!([60, 75, 120, 144, 165, 240, 360].map(|hz| p(hz, 1., 1)), [1, 1, 1, 1, 1, 1, 2]);
+        assert_eq!(p(60, 30., 1), 1);
+        // Al confine non va avanti e indietro: sale solo con margine.
+        assert_eq!((p(179, 3.2, 2), p(179, 2.7, 2), p(179, 3.2, 1)), (2, 1, 1));
+    }
     /// Anche se il disegno parte un po' prima o un po' dopo, ciò che si muove avanza di passi uguali e non resta indietro.
     #[test]
     fn il_tempo_avanza_a_passi_uguali() {

@@ -18,13 +18,13 @@ pub struct Gruppo {
 
 /// Ciò che si può riordinare. L'ordine qui è quello di fabbrica, e i numeri sono quelli delle pagine.
 pub const GRUPPI: [Gruppo; 7] = [
-    Gruppo { chiave: "home", voci: &[("lMouse", false), ("lTastiera", false)] },
+    Gruppo { chiave: "home", voci: &[("lMouse", false), ("lTastiera", false), ("schedaMadre", true)] },
     Gruppo { chiave: "schede", voci: &[("pulsanti", false), ("sensibilita", true), ("macro", true), ("profili", true)] },
     Gruppo { chiave: "luci", voci: &[("illuminazione", false), ("tasti", true), ("auraNome", true)] },
     Gruppo { chiave: "profili", voci: &[("memoria", true), ("profiliPc", true), ("assegnazioni", true)] },
     Gruppo { chiave: "info", voci: &[("infoCollegati", true), ("consumoTitolo", true), ("infoDati", true), ("infoVersione", true), ("infoDispositivi", true), ("infoPc", true)] },
     Gruppo { chiave: "barra", voci: &[("informazioni", true), ("home", false), ("impostazioni", false)] },
-    Gruppo { chiave: "imp", voci: &[("aspetto", false), ("vetroNome", false), ("generali", false), ("lingua", false), ("schedaMadre", false)] },
+    Gruppo { chiave: "imp", voci: &[("aspetto", false), ("vetroNome", false), ("generali", false), ("lingua", false)] },
 ];
 
 /// I pezzi che si mostrano o no, senza un ordine.
@@ -298,7 +298,7 @@ impl App {
         let alto = match l.cards.as_str() { "compact" => 34., "large" => 52., _ => 44. };
         let alto = ui.sposta(id("mini alto"), alto, 260.);
         let cima = r.y + 30. + (108. - 2. * alto - 8.) / 2.;
-        for (posto, chi) in l.visibili("home").into_iter().enumerate() {
+        for (posto, chi) in l.visibili("home").into_iter().filter(|c| *c < 2).enumerate() {
             let p = ui.sposta(idn("mini scheda", chi), posto as f32, 260.);
             let c = rett(r.x + 14., cima + p * (alto + 8.), r.l - 28., alto);
             ui.t.riempi(c, 8., tema.superficie.alfa(0.8));

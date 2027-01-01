@@ -37,7 +37,8 @@ impl App {
         if tastiera && self.accesa.is_none() {
             self.accesa = Some(ui.s.ora);
         }
-        let n = (self.q.mouse.len() + usize::from(tastiera)).max(1);
+        let scheda_madre = self.scheda.is_some() && self.pref.layout.visibili("home").contains(&2);
+        let n = (self.q.mouse.len() + usize::from(tastiera)).max(1) + usize::from(scheda_madre);
         // C'è la tastiera ma non il mouse: una riga lo dice e offre di cercarlo, senza prendersi una scheda intera.
         let manca = tastiera && self.q.mouse.is_empty() && self.q.cercato && self.pref.layout.visibili("home").contains(&0);
         let passi = self.primi_passi();
@@ -81,12 +82,17 @@ impl App {
                     self.riga_senza_mouse(ui, rett(x, y, largo, 84.));
                     y += riga - guida;
                 }
+            } else if chi == 2 {
+                if scheda_madre {
+                    self.scheda_asus(ui, rett(x, y, largo, h));
+                    y += h + STACCO;
+                }
             } else if tastiera {
                 self.scheda_tastiera(ui, rett(x, y, largo, h));
                 y += h + STACCO;
             }
         }
-        if n == 1 && self.q.mouse.is_empty() && !tastiera {
+        if self.q.mouse.is_empty() && !tastiera {
             self.scheda_vuota(ui, rett(x, y, largo, h));
         }
         if massimo > 0. {
@@ -96,7 +102,7 @@ impl App {
 
     /// Le parti comuni di ogni scheda: riquadro del disegno, nomi, stato. Restituisce dove mettere i pulsanti.
     #[allow(clippy::too_many_arguments)]
-    fn scheda(&mut self, ui: &mut Ui, r: Rett, q: Rett, sopra: &str, nome: &str, stato: &str, acceso: bool) -> (Rett, f32, f32) {
+    pub fn scheda(&mut self, ui: &mut Ui, r: Rett, q: Rett, sopra: &str, nome: &str, stato: &str, acceso: bool) -> (Rett, f32, f32) {
         let tema = ui.tema;
         ui.t.lastra(r, TONDO, &tema);
         ui.t.lastrina(q, concentrico(TONDO, 12.), &tema);
@@ -135,7 +141,7 @@ impl App {
         let a = r.a - 24.;
         rett(r.x + 12., r.y + 12., (a * 1.85).min(r.l * 0.36).max(a), a)
     }
-    fn dato(ui: &mut Ui, x: f32, cy: f32, nome: &str, valore: &str, c: Colore) {
+    pub fn dato(ui: &mut Ui, x: f32, cy: f32, nome: &str, valore: &str, c: Colore) {
         let tema = ui.tema;
         ui.testo(x, cy - 23., nome, Stile::Secondario, tema.secondario, Allinea::Inizio);
         ui.cifre(id(nome) ^ 0x51f0 ^ (cy as u64), x, cy - 5., valore, Stile::Nome, c);
@@ -227,7 +233,7 @@ impl App {
     }
 
     /// Il riquadro dei numeri a destra di una scheda, se c'è posto e se non lo si è nascosto.
-    fn largo_dati(&self, r: Rett) -> f32 {
+    pub fn largo_dati(&self, r: Rett) -> f32 {
         if r.l >= 800. && self.pref.layout.si("numeri") { 248. } else { 0. }
     }
 

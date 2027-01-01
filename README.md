@@ -30,7 +30,7 @@
 
 **ASUS motherboard**
 
-- Model, BIOS and support page, the Windows power plan, and the speed of each fan, within limits that stay safe. Fans need administrator permission, and this part is new: it has not been tried on a real board yet
+- Model, BIOS and support page, the Windows power plan, and a curve for each fan, three points to drag or type, within limits that stay safe. Fans need administrator permission, and this part is new: it has not been tried on a real board yet
 
 **Aero itself**
 

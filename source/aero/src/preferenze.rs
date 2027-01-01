@@ -102,9 +102,12 @@ pub struct Preferenze {
     /// Mouse e tastiera realistici invece dei disegni di Aero.
     #[serde(default)]
     pub real_images: bool,
-    /// La velocità a riposo scelta per ogni ventola.
+    /// Di quale versione si sono già viste le novità.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub seen_version: String,
+    /// L'ultima curva disegnata per ogni ventola: torna quando la si rimette.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub fan_speed: std::collections::BTreeMap<u8, u8>,
+    pub fan_curve: std::collections::BTreeMap<u8, [u8; 6]>,
     /// Il colore del mouse scelto a mano: `black`, `white`, `magenta`. Vuoto: quello che dice il mouse.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mouse_color: String,

@@ -158,6 +158,10 @@ pub struct Tela {
     colori: std::cell::RefCell<HashMap<u64, ID2D1GradientStopCollection>>,
     factory: ID2D1Factory1,
     d3d: ID3D11Device,
+    /// Quando l'ultima immagine era finita, prima di aspettare lo schermo.
+    pub pronta: Option<std::time::Instant>,
+    /// Quanti ritorni dello schermo aspetta ogni immagine: zero solo nelle misure.
+    pub attesa: u32,
     pub d: ID2D1DeviceContext,
     dw: IDWriteFactory6,
     formati: HashMap<Stile, IDWriteTextFormat3>,
@@ -318,7 +322,7 @@ impl Tela {
             let ombra = d.CreateEffect(&CLSID_D2D1Shadow)?;
             ombra.SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &12f32.to_le_bytes())?;
             Ok(Self {
-                fissate: HashMap::new(), viste: HashMap::new(), giro: 0, versione: 0, senza_scorte: false, colori: Default::default(), factory, d3d, d, dw, formati: HashMap::new(), testi: HashMap::new(), geometrie: HashMap::new(),
+                fissate: HashMap::new(), viste: HashMap::new(), giro: 0, versione: 0, senza_scorte: false, colori: Default::default(), factory, d3d, pronta: None, attesa: 1, d, dw, formati: HashMap::new(), testi: HashMap::new(), geometrie: HashMap::new(),
                 pennello, tratto, tratto_icona, sfocatura, grado, canale, ombra, sposta, lente, orlo, tono: 0, mappe: HashMap::new(), fondo: None, fondo_vetro: None, disegno: None, foglio: None, staccata: false, zona: None, chiave_fondo: None, lastre: vec![], taglio: Default::default(), tonde: Default::default(), vecchia: None, sotto: 0., forma_petalo: Default::default(), grana: None, scritti: Default::default(), senza_testo: false, nascosta: false, foto: HashMap::new(), macchia: None, nero: false, senza: 0, immagine: Default::default(), chiara: false, riposo: 0., sfoca: 14., opaco: 0.4, deriva: 0., #[cfg(test)] disegno_dritto: false, scena: None, finale: None, schermo: None, catena: None,
                 pixel: (0, 0), scala: 1., vetro: true, software, muta: false, sopra: false,
             })
@@ -651,8 +655,10 @@ impl Tela {
             if let Err(e) = self.d.EndDraw(None, None) {
                 return e.code() != D2DERR_RECREATE_TARGET && !self.persa();
             }
+            // Fin qui è lavoro; da qui in poi si aspetta lo schermo.
+            self.pronta = Some(std::time::Instant::now());
             if let Some(c) = self.catena.as_ref().filter(|_| !self.nascosta) {
-                let e = c.Present(1, DXGI_PRESENT(0));
+                let e = c.Present(self.attesa, DXGI_PRESENT(0));
                 return e.is_ok();
             }
         }
@@ -2235,7 +2241,7 @@ impl Tela {
                 let _ = tipi.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 });
                 let _ = layout.SetTypography(&tipi, tutto);
             }
-            if matches!(s, Stile::Eroe | Stile::Grande | Stile::Marchio | Stile::Dispositivo)
+            if matches!(s, Stile::Insegna | Stile::Eroe | Stile::Grande | Stile::Marchio | Stile::Dispositivo)
                 && let Ok(l1) = layout.cast::<IDWriteTextLayout1>()
             {
                 let _ = l1.SetCharacterSpacing(0., if s == Stile::Dispositivo { -0.016 } else { -0.026 } * s.misure().0, 0., tutto);

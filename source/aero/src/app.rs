@@ -26,6 +26,8 @@ pub enum Sezione {
     Macro,
     Tastiera,
     Profili,
+    /// La scheda madre: le sue ventole.
+    Scheda,
 }
 impl Sezione {
     pub fn del_mouse(self) -> bool {
@@ -264,10 +266,17 @@ pub struct App {
     /// Le combinazioni di Windows che ci sono, quella accesa, e quando lo si è guardato.
     pub energia: (Vec<usize>, Option<usize>, f64),
     pub ventole: crate::ventole::Quadro,
+    /// Quale ventola si sta guardando, la curva sotto la mano e dove la si è presa.
+    pub ventola_qui: u8,
+    pub curva_mano: Option<(u8, crate::ventole::Curva, crate::ventole::Curva)>,
+    pub presa_punto: (f32, f32),
     /// Quale si sta bloccando o sbloccando: Windows sta chiedendo il permesso.
     pub bloccando: Option<crate::sistema::Programma>,
     /// Il primo avvio: finché non si preme Comincia si vede il benvenuto.
     pub benvenuto: bool,
+    /// Le novità della versione, aperte da sole dopo un aggiornamento o cercate.
+    pub novita: bool,
+    pub scorri_novita: f32,
     /// Se G HUB e Armoury Crate hanno lasciato qualcosa da trasferire; nulla finché non si è guardato.
     pub sorgenti: Option<(bool, bool)>,
     pub la_fuori: crate::migra::LaFuori,
@@ -332,7 +341,7 @@ impl App {
             pref, q: Quadro::default(), luci: luci::Stato::default(), attive: false, guasto_macro: None, arresto_preso: false, adesso: 0., scatti_rotella: 0., giro_rotella: (0., 0.), bhop_scelto: 300, ultimo_stile: -1e9, largo_quadro: 0., sinistro_fino: 0., effetti: vec![], sezione: Sezione::Home, tastiera: false,
             scelto: None, fonte: None, menu: None, uscita: None, pannello: None, pannello_ultimo: Pannello::Profili, scorri: 0., massimo_pannello: 0., messaggio: None, massimizzata: false, vetro_no: false,
             premuti: [false; 5], sopra_parte: None, mano: None, pref_viva: (0, 20), rinomina: None, programmi: vec![], cima: CIMA, pagina_imp: 0, accesa: None, da_indicare: vec![], indicati: vec![], detti: vec![], adottata: serde_json::Value::Null, indica: 0., scuro: true, pesi_t: [1., 0.], casa_mouse: (0., 0., 1.), casa_tastiera: (0., 0., 1.), volo: 0., volo_t: 0., spazio_testata: (0., 0.), spiega: None, anelli: vec![], ctrl: false, tolto: None, vista: None, scrive: None, macro_scelta: None, bozza_macro: None, registra: None,
-            cambia_tasto: None, conto: None, scorri_macro: 0., pause_prima: None, scorri_elenco: 0., scorri_pagina: 0., massimo_pagina: 0., lette: Default::default(), nome_profilo: String::new(), quadro_luci: Default::default(), scheda_t: 0, slot_colore: 0, aura_tutti: false, chiusura: None, da_admin: [false, true], armoury: (false, -1e9), blocchi: (Default::default(), -1e9), bloccando: None, scheda: crate::scheda_madre::Scheda::di_questo_pc(), energia: (vec![], None, -1e9), ventole: Default::default(), foto: Default::default(), senza_foto: false, in_mano: None, aggiornamento: Default::default(), capsula: rett(0., 0., 0., 0.), firma_fine: 0., benvenuto: false, sorgenti: None, la_fuori: Default::default(), pillola_cerca: rett(0., 0., 0., 0.), dati: dati.clone(), consumo: None, peso_dati: None, alti_profili: [260.; 3], trascina: None, tavolozza: (0, [0.; 3]), tasti_giu: vec![], tocchi: vec![], conta_tocchi: 0, anima_pagina: false, vive: vec![], veste: None,
+            cambia_tasto: None, conto: None, scorri_macro: 0., pause_prima: None, scorri_elenco: 0., scorri_pagina: 0., massimo_pagina: 0., lette: Default::default(), nome_profilo: String::new(), quadro_luci: Default::default(), scheda_t: 0, slot_colore: 0, aura_tutti: false, chiusura: None, da_admin: [false, true], armoury: (false, -1e9), blocchi: (Default::default(), -1e9), bloccando: None, scheda: crate::scheda_madre::Scheda::di_questo_pc(), energia: (vec![], None, -1e9), ventole: Default::default(), ventola_qui: 0, curva_mano: None, presa_punto: (0., 0.), foto: Default::default(), senza_foto: false, in_mano: None, aggiornamento: Default::default(), capsula: rett(0., 0., 0., 0.), firma_fine: 0., benvenuto: false, novita: false, scorri_novita: 0., sorgenti: None, la_fuori: Default::default(), pillola_cerca: rett(0., 0., 0., 0.), dati: dati.clone(), consumo: None, peso_dati: None, alti_profili: [260.; 3], trascina: None, tavolozza: (0, [0.; 3]), tasti_giu: vec![], tocchi: vec![], conta_tocchi: 0, anima_pagina: false, vive: vec![], veste: None,
         }
     }
 
@@ -627,7 +636,7 @@ impl App {
     pub fn leggero(&mut self, t: &mut crate::gfx::Tela, s: &mut Stato, tessere: bool) -> Option<bool> {
         let (tema, scuro) = self.veste?;
         let fermo = !s.in_moto && s.attivo.is_none() && self.menu.is_none() && self.uscita.is_none() && self.pannello.is_none() && !self.bolla_pannello.si_vede()
-            && self.etichetta.is_none() && self.messaggio.is_none() && self.tolto.is_none() && self.conto.is_none() && !self.benvenuto && s.suggerito.is_none() && s.sosta.is_none()
+            && self.etichetta.is_none() && self.messaggio.is_none() && self.tolto.is_none() && self.conto.is_none() && !self.benvenuto && !self.novita && s.suggerito.is_none() && s.sosta.is_none()
             && self.da_indicare.is_empty() && self.indica == 0. && !self.vola(self.volo_t) && !self.vive.is_empty() && !t.sfumando();
         if !fermo {
             return None;
@@ -783,7 +792,7 @@ impl App {
             ui.consuma();
         }
         // Un dispositivo che sparisce riporta alla Home, dove si vede cosa è collegato.
-        if (self.sezione.del_mouse() && self.q.mouse.is_empty()) || (self.sezione == Sezione::Tastiera && self.luci.tastiera.is_none()) {
+        if (self.sezione.del_mouse() && self.q.mouse.is_empty()) || (self.sezione == Sezione::Tastiera && self.luci.tastiera.is_none()) || (self.sezione == Sezione::Scheda && self.scheda.is_none()) {
             self.lascia_macro();
             self.sezione = Sezione::Home;
         }
@@ -812,6 +821,7 @@ impl App {
             Sezione::Home => self.vista_home(ui, l, a),
             Sezione::Info => self.vista_info(ui, l, a),
             Sezione::Impostazioni => self.vista_impostazioni(ui, l, a),
+            Sezione::Scheda => self.vista_scheda(ui, l, a),
             Sezione::Tastiera => self.vista_tastiera(ui, l, a),
             // La libreria delle macro resta utilizzabile anche senza mouse.
             Sezione::Macro => self.vista_macro(ui, l, a),
@@ -879,6 +889,7 @@ impl App {
         if self.benvenuto {
             self.vista_benvenuto(ui, l, a);
         }
+        self.vista_novita(ui, l, a);
         ui.tema = mio;
         ui.strato = 0;
     }
@@ -910,16 +921,14 @@ impl App {
     /// per tornare, il suo nome e le sue pagine.
     fn testata(&mut self, ui: &mut Ui, l: f32) -> f32 {
         let tema = ui.tema;
-        if !self.sezione.del_mouse() && !self.tastiera {
+        if !self.sezione.del_mouse() && !self.tastiera && self.sezione != Sezione::Scheda {
             let desta = self.desta(ui);
             let lm = ui.t.testo("aero", MARGINE, 19., Stile::Marchio, tema.testo.alfa(desta), Allinea::Inizio);
             let lp = ui.t.testo(".", MARGINE + lm, 19., Stile::Marchio, tema.accento.alfa(desta), Allinea::Inizio);
             ui.nodo(id("marchio"), rett(MARGINE, 19., lm + lp, 28.), Ruolo::Immagine, "Aero", Extra::default());
             let lt = lm + lp;
             if self.sezione == Sezione::Impostazioni {
-                let mut ordine = self.pref.layout.visibili("imp");
-                // La scheda madre ha la sua pagina solo se è di ASUS.
-                ordine.retain(|&i| i != 4 || self.scheda.is_some());
+                let ordine = self.pref.layout.visibili("imp");
                 let voci: Vec<String> = ordine.iter().map(|&i| t(crate::impostazioni::PAGINE[i]).to_string()).collect();
                 let largo = ui.larghezza_segmenti(&voci, 40.);
                 let r = rett(((l - largo) / 2.).max(MARGINE + lt + 20.).round(), 14., largo, 40.);
@@ -940,6 +949,13 @@ impl App {
         if torna {
             self.vai(Sezione::Home);
             return 0.;
+        }
+        if self.sezione == Sezione::Scheda {
+            // Una pagina sola: niente schede, soltanto il nome.
+            let Some(s) = self.scheda.clone() else { return q.destra() };
+            let x = q.destra() + 12.;
+            let ln = ui.testo(x, 13., &s.nome, Stile::Titolo, tema.testo, Allinea::Inizio);
+            return x + ln.max(ui.testo(x, 36., &format!("ASUS, {}", s.bios), Stile::Secondario, tema.secondario, Allinea::Inizio));
         }
         let (nome, sotto) = if self.tastiera {
             ("ROG FALCHION ACE", "USB-C")

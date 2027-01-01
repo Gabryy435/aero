@@ -345,16 +345,22 @@ impl App {
     }
 
     fn casella_dpi(&mut self, ui: &mut Ui, k: Id, r: Rett, nome: &str, valore: u32, dpis: &[u32], spento: bool) -> Option<u32> {
+        self.casella_numero(ui, k, r, nome, "DPI", valore, dpis, spento)
+    }
+    /// Un numero con la sua unità, da scrivere o da ritoccare con le frecce. Vale quello più vicino fra i possibili.
+    #[allow(clippy::too_many_arguments)]
+    pub fn casella_numero(&mut self, ui: &mut Ui, k: Id, r: Rett, nome: &str, unita: &str, valore: u32, dpis: &[u32], spento: bool) -> Option<u32> {
+        let lungo = unita == "DPI";
         let tema = ui.tema;
         ui.casella(k, r, spento);
         let fuoco = ui.s.fuoco == Some(k);
-        ui.t.testo("DPI", r.destra() - 18., r.cy() - 8., Stile::Secondario, tema.secondario.alfa(if spento { 0.45 } else { 1. }), Allinea::Fine);
+        ui.t.testo(unita, r.destra() - if lungo { 18. } else { 14. }, r.cy() - 8., Stile::Secondario, tema.secondario.alfa(if spento { 0.45 } else { 1. }), Allinea::Fine);
         let mut testo = match &self.scrive {
             Some((q, t)) if *q == k => t.clone(),
             _ if fuoco => valore.to_string(),
             _ => numero(valore),
         };
-        let e = ui.campo(k, r, &mut testo, &Campo { nome: &format!("{nome}, DPI"), massimo: 5, solo_cifre: true, bordo_x: 18., bordo_dx: 46., spento, stile: Stile::Titolo, colore: spento.then(|| tema.testo.alfa(0.45)), ..Default::default() });
+        let e = ui.campo(k, r, &mut testo, &Campo { nome: &format!("{nome}, {unita}"), massimo: if lungo { 5 } else { 3 }, solo_cifre: true, bordo_x: if lungo { 18. } else { 14. }, bordo_dx: if lungo { 46. } else { 34. }, spento, stile: Stile::Titolo, colore: spento.then(|| tema.testo.alfa(0.45)), ..Default::default() });
         if e.fuoco {
             self.scrive = Some((k, testo.clone()));
         }
