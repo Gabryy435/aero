@@ -121,8 +121,8 @@ impl App {
             ui.t.foto(&f, self.alta_foto(1500), r, o);
             if conosciuto {
                 ui.t.luci_mouse(x, y, s, &tema, luci, 0.45 * o);
-                ui.t.rotella_in_foto(altro, x, y, s, giro.0, (giro.1.abs() / 3.).min(1.) * o);
             }
+            ui.t.rotella_in_foto(altro, x, y, s, giro.0, (giro.1.abs() / 1.2).min(1.) * o);
         } else if let Some(n) = altro {
             if self.pref.real_images { ui.t.mouse_altro_vero(n, x, y, s, &tema, luci, o, tinta, giro.0) } else { ui.t.mouse_altro(n, x, y, s, &tema, luci, o, tinta, giro.0) }
         } else if !conosciuto {

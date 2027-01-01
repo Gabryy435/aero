@@ -8,9 +8,14 @@ use crate::tema::{MARGINE, Stile};
 use crate::ui::*;
 
 /// La versione di cui parlano le note. Una prova la confronta con quella del programma: chi alza la versione le riscrive.
-pub const DI: &str = "1.9.0-beta";
+pub const DI: &str = "2.0.0-beta";
 /// Una voce per riga: nei testi il titolo e la spiegazione sono separati da una barra.
-const VOCI: [&str; 3] = ["nvPermessi", "nvEffetti", "nvVentole"];
+const VOCI: [&str; 3] = ["nvG502", "nvProfili", "nvInfo"];
+
+/// Titolo e spiegazione di ogni nota, nella lingua in uso: le stesse nella finestra delle novità e nelle Informazioni.
+pub fn voci() -> impl Iterator<Item = (&'static str, &'static str)> {
+    VOCI.iter().map(|v| t(v).split_once('|').unwrap_or((t(v), "")))
+}
 
 impl App {
     pub fn vista_novita(&mut self, ui: &mut Ui, l: f32, a: f32) {
@@ -27,10 +32,7 @@ impl App {
         ui.t.riempi(rett(0., 0., l, a), 0., tema.sfondo.alfa(0.5 * o));
         let largo = (l - 2. * MARGINE).min(600.);
         let lc = largo - 64.;
-        let voci: Vec<_> = VOCI.iter().map(|v| {
-            let (titolo, testo) = t(v).split_once('|').unwrap_or((t(v), ""));
-            (titolo, ui.t.impagina(testo, Stile::Secondario, Some(lc), 3), testo)
-        }).collect();
+        let voci: Vec<_> = voci().map(|(titolo, testo)| (titolo, ui.t.impagina(testo, Stile::Secondario, Some(lc), 3), testo)).collect();
         let lungo = voci.iter().map(|v| 22. + v.1.a + 16.).sum::<f32>() - 16.;
         let (cima, fondo) = (100., 24. + 44. + 24.);
         let alto = (cima + lungo + fondo).min(a - 2. * MARGINE);

@@ -1512,6 +1512,29 @@ mod prove {
         assert_eq!(lavori(&mut b), [1, 2].map(|t| Lavoro::Metti(t, crate::ventole::curva_da(40))));
     }
 
+    /// La rotella sopra la foto vera del G502, ferma e mentre gira: si guarda con gli occhi, serve la foto di G HUB.
+    #[test]
+    #[ignore = "salva immagini da guardare"]
+    fn guarda_la_rotella_sulla_foto() {
+        for gira in [false, true] {
+            let mut b = Banco::nuovo(1240., 780., 1.);
+            (b.app.pref.real_images, b.app.senza_foto) = (true, false);
+            come_modello(&mut b.app.q.mouse[0], "g502");
+            b.app.cartelle_foto = vec![foto_di_qui()];
+            b.app.sezione = Sezione::Pulsanti;
+            b.posa();
+            assert!(b.app.foto_mouse("g502").is_some());
+            if gira {
+                b.evento(Evento::Rotella(1., false));
+                for _ in 0..4 {
+                    b.s.ora += 16.;
+                    b.evento(Evento::Nessuno);
+                }
+            }
+            b.t.salva_png(Path::new(&format!("target/solo/ruota-{gira}.png"))).unwrap();
+        }
+    }
+
     /// La rotella disegnata gira come quella vera: su porta in su le scanalature, giù le porta in giù, e poi si ferma.
     #[test]
     fn la_rotella_gira_nel_verso_giusto() {
@@ -4087,7 +4110,7 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
         con(nome, &|b| {
             use crate::migra::{Da, DaGhub, LaFuori, Stato};
             b.app.sorgenti = Some((true, true));
-            let g = |dpi| vec![DaGhub { nome: "G HUB · Desktop".into(), dpi, frequenza: 1000, lod: 1 }];
+            let g = |dpi| vec![DaGhub { modello: "superlight2".into(), nome: "G HUB · Desktop".into(), dpi, frequenza: 1000, lod: 1, ..Default::default() }];
             b.app.luci.tastiera = Some(tastiera_di_prova());
             let id = b.app.q.mouse[0].id.clone();
             b.app.q.profili = vec![crate::bozze::Profilo { name: "G HUB · Desktop".into(), dpi: 800, rate: 3, lod: 1, automatic: false, device_id: id, levels: None, wired: None }];

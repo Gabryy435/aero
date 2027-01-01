@@ -478,11 +478,26 @@ impl App {
         const TITOLO: f32 = 34.;
         const FRA: f32 = 22.;
         let ordine = self.pref.layout.visibili("info");
-        let alte = |v: &[usize]| v.iter().map(|&i| TITOLO + sezioni[i].1.len() as f32 * RIGA + if i == 2 { 48. } else { 0. }).sum::<f32>() + FRA * (v.len() as f32 - 1.).max(0.);
-        let (che, come): (Vec<usize>, Vec<usize>) = ordine.iter().copied().partition(|&i| i >= 3);
+        // Con le note la prima colonna è la più lunga: la compatibilità, che è corta, sta nell'altra.
+        let (che, come): (Vec<usize>, Vec<usize>) = ordine.iter().copied().partition(|&i| i == 3 || i == 4);
         let affiancati = q.l >= 780. && !come.is_empty();
         let l1 = if affiancati { ((q.l - STACCO) * 0.56).round() } else { q.l };
         let l2 = if affiancati { q.l - STACCO - l1 } else { q.l };
+        // Sotto la versione, che cosa porta: le note che Aero mostra una volta sola dopo l'aggiornamento, qui da rileggere.
+        let note: Vec<_> = crate::novita::voci().map(|(titolo, testo)| (titolo, testo, ui.t.impagina(titolo, Stile::Secondario, Some(l1 - 56.), 2), ui.t.impagina(testo, Stile::Secondario, Some(l1 - 56.), 6))).collect();
+        const FRA_NOTE: f32 = 14.;
+        // Una riga di solo testo che non ci sta va a capo: quanto è più alta di una riga sola.
+        let mut a_capo = [0f32; 6];
+        for (i, (_, righe)) in sezioni.iter().enumerate() {
+            let largo = if i == 3 || i == 4 { l1 } else { l2 } - 56.;
+            a_capo[i] = righe.iter().filter(|r| r.1.is_empty()).map(|r| ui.t.impagina(&r.0, Stile::Secondario, Some(largo), 2).a - ui.t.impagina(&r.0, Stile::Secondario, Some(largo), 1).a).sum();
+        }
+        let sotto = |i: usize| a_capo[i] + match i {
+            2 => 48.,
+            3 => note.iter().map(|n| FRA_NOTE + n.2.a + 2. + n.3.a).sum(),
+            _ => 0.,
+        };
+        let alte = |v: &[usize]| v.iter().map(|&i| TITOLO + sezioni[i].1.len() as f32 * RIGA + sotto(i)).sum::<f32>() + FRA * (v.len() as f32 - 1.).max(0.);
         // In cima a sinistra il nome e a cosa serve, detto con le sue parole.
         let testo = ui.t.impagina(t("infoTesto"), Stile::Testo, Some(l1 - 56.), 4);
         let capo = 60. + testo.a + if che.is_empty() { 0. } else { 26. };
@@ -509,10 +524,12 @@ impl App {
                 y += TITOLO;
                 for (nome, valore) in righe {
                     if valore.is_empty() {
-                        let p = ui.t.impagina(nome, Stile::Secondario, Some(x.l), 1);
+                        let una = ui.t.impagina(nome, Stile::Secondario, Some(x.l), 1).a;
+                        let p = ui.t.impagina(nome, Stile::Secondario, Some(x.l), 2);
                         ui.t.disegna(&p, x.x, y, tema.secondario);
-                        ui.nodo(id(nome) ^ (y as u64), rett(x.x, y, p.l.min(x.l), 18.), Ruolo::Testo, nome, Extra::default());
+                        ui.nodo(id(nome) ^ (y as u64), rett(x.x, y, p.l.min(x.l), p.a), Ruolo::Testo, nome, Extra::default());
                         ui.s.nodi.last_mut().unwrap().tagliato = p.tagliato;
+                        y += p.a - una;
                     } else {
                         // Il valore si legge sempre intero; è il nome, se serve, ad accorciarsi.
                         let lv = ui.t.largo(valore, Stile::Secondario).min(x.l * 0.7);
@@ -529,6 +546,17 @@ impl App {
                         self.effetti.push(crate::app::Effetto::ApriCartella);
                     }
                     y += 48.;
+                }
+                if i == 3 {
+                    for (n, (titolo, testo, pt, pn)) in note.iter().enumerate() {
+                        y += FRA_NOTE;
+                        ui.t.disegna(pt, x.x, y, tema.testo);
+                        ui.t.disegna(pn, x.x, y + pt.a + 2., tema.secondario);
+                        let alta = pt.a + 2. + pn.a;
+                        ui.nodo(idn("nota versione", n), rett(x.x, y, x.l, alta), Ruolo::Testo, &format!("{titolo}. {testo}"), Extra::default());
+                        ui.s.nodi.last_mut().unwrap().tagliato = pt.tagliato || pn.tagliato;
+                        y += alta;
+                    }
                 }
                 y += FRA;
             }

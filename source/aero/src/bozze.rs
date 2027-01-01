@@ -24,6 +24,19 @@ impl Livelli {
     pub fn in_uso(&self) -> usize {
         self.stage as usize % 5
     }
+    /// Un elenco che ha senso: qualcosa è acceso, quello in uso anche, e sono tutti DPI da mouse.
+    pub fn buoni(&self) -> bool {
+        self.stage < 5 && self.enabled[self.in_uso()] && self.dpi.iter().all(|d| (50..=32000).contains(d))
+    }
+    /// Da un elenco di un altro programma, al massimo cinque: quelli che mancano restano spenti coi valori di partenza.
+    /// Nulla se il DPI in uso non è fra loro.
+    pub fn da_elenco(v: &[u32], dpi: u32) -> Option<Self> {
+        let mut l = Self { dpi: SCALA, enabled: [false; 5], stage: v.iter().take(5).position(|x| *x == dpi)? as u8 };
+        for (i, x) in v.iter().take(5).enumerate() {
+            (l.dpi[i], l.enabled[i]) = (u16::try_from(*x).ok()?, true);
+        }
+        l.buoni().then_some(l)
+    }
     pub fn da_slot(s: &Slot, spenti: Option<&[u16; 5]>) -> Self {
         Self {
             dpi: std::array::from_fn(|i| if s.x[i] != 0 { s.x[i] } else { spenti.map_or(SCALA[i], |v| if v[i] != 0 { v[i] } else { SCALA[i] }) }),

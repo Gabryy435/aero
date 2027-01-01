@@ -166,51 +166,62 @@ fn quadro_armoury(x: &str) -> Option<Frame> {
 
 // ---------------------------------------------------------------- Logitech G HUB
 
-/// Un profilo di G HUB ridotto a ciò che Aero sa usare: il DPI in uso e la frequenza.
-#[derive(Debug, PartialEq)]
+/// Un profilo di G HUB ridotto a ciò che Aero sa usare: il DPI in uso, gli altri livelli e le frequenze.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DaGhub {
+    /// Il mouse, col nome che gli dà Aero.
+    pub modello: String,
     pub nome: String,
     pub dpi: u32,
     pub frequenza: u32,
     pub lod: i32,
+    pub livelli: Vec<u32>,
+    /// La frequenza col cavo, per i mouse che ne hanno una a parte.
+    pub cavo: Option<u32>,
 }
 
-/// I profili che G HUB tiene per questo modello di mouse, uno per ogni programma o gioco.
-pub fn profili_ghub(modello: &str) -> Option<Vec<DaGhub>> {
-    profili_da(&serde_json::from_slice(&dato_ghub(&leggi_ghub()?)?).ok()?, modello)
+/// I profili che G HUB tiene per questi mouse, uno per ogni programma o gioco.
+pub fn profili_ghub(modelli: &[&str]) -> Option<Vec<DaGhub>> {
+    let j = serde_json::from_slice(&dato_ghub(&leggi_ghub()?)?).ok()?;
+    Some(modelli.iter().filter_map(|m| profili_da(&j, m)).flatten().collect())
 }
 
 fn profili_da(j: &Value, modello: &str) -> Option<Vec<DaGhub>> {
-    // Come G HUB chiama il mouse nelle sue assegnazioni.
+    // Come G HUB chiama il mouse nelle sue assegnazioni: il nome della sua cartella, senza trattini.
     let sigla = match modello {
         "superlight2" => "prox2wirelessmouse",
         "g502" => "g502hero",
+        "g305" => "g305",
         _ => return None,
     };
     let carta = |id: &Value| j["cards"]["cards"].as_array()?.iter().find(|c| &c["id"] == id);
-    let mut v = vec![];
+    let mut v: Vec<DaGhub> = vec![];
     for p in j["profiles"]["profiles"].as_array()? {
         let assegnata = |cosa: &str| p["assignments"].as_array().and_then(|a| a.iter().find(|x| x["slotId"] == format!("{sigla}_{cosa}"))).and_then(|a| carta(&a["cardId"]));
         // I mouse recenti hanno una scelta fra preimpostazioni di cinque livelli; quelli di prima una tabella sola.
-        let (dpi, hz, lod) = if let Some(sens) = assegnata("mouse_sensitivity") {
+        let (dpi, hz, lod, livelli, cavo) = if let Some(sens) = assegnata("mouse_sensitivity") {
             let Some(scelta) = carta(&sens["mouseSensitivity"]["presetId"]) else { continue };
             let indice = sens["mouseSensitivity"]["activeDpiIndex"].as_u64().unwrap_or(1);
-            let voce = &scelta["mouseSettings"]["advancedDpiTable"]["entries"][indice.to_string()];
+            let voci = &scelta["mouseSettings"]["advancedDpiTable"]["entries"];
+            let voce = &voci[indice.to_string()];
             let frequenza = &scelta["mouseSettings"]["reportRate"];
-            (voce["dpi"].as_u64(), frequenza["wirelessRate"].as_u64().or(frequenza["value"].as_u64()), voce["lod"].as_i64().unwrap_or(2))
+            let livelli = (1..=5).map_while(|i| voci[i.to_string()]["dpi"].as_u64()).map(|d| d as u32).collect();
+            (voce["dpi"].as_u64(), frequenza["wirelessRate"].as_u64().or(frequenza["value"].as_u64()), voce["lod"].as_i64().unwrap_or(2), livelli, frequenza["wirelessRate"].as_u64().and(frequenza["value"].as_u64()))
         } else if let Some(tabella) = assegnata("mouse_settings") {
             let t = &tabella["mouseSettings"];
-            (t["dpiTable"]["activeDpi"].as_u64().or(t["dpiTable"]["defaultDpi"].as_u64()), t["reportRate"]["value"].as_u64(), 2)
+            let livelli = t["dpiTable"]["levels"].as_array().into_iter().flatten().filter_map(|d| d.as_u64()).map(|d| d as u32).collect();
+            (t["dpiTable"]["activeDpi"].as_u64().or(t["dpiTable"]["defaultDpi"].as_u64()), t["reportRate"]["value"].as_u64(), 2, livelli, None)
         } else {
             continue;
         };
         let (Some(dpi), Some(hz)) = (dpi, hz) else { continue };
         let programma = j["applications"]["applications"].as_array().and_then(|a| a.iter().find(|x| x["applicationId"] == p["applicationId"])).and_then(|a| a["name"].as_str()).unwrap_or("");
         let programma = if programma.is_empty() || programma == "APPLICATION_NAME_DESKTOP" { "Desktop" } else { programma };
-        let nome: String = format!("G HUB · {programma}").chars().take(60).collect();
-        if !v.iter().any(|x: &DaGhub| x.nome == nome) {
-            v.push(DaGhub { nome, dpi: dpi as u32, frequenza: hz as u32, lod: (lod - 1).clamp(0, 2) as i32 });
-        }
+        // Un gioco può avere più profili: quelli con un nome suo lo tengono, gli altri si contano.
+        let suo = p["name"].as_str().map(str::trim).filter(|n| !n.is_empty() && !n.starts_with("PROFILE_NAME") && !n.eq_ignore_ascii_case("default"));
+        let base: String = suo.map_or(format!("G HUB · {programma}"), |n| format!("G HUB · {programma} · {n}")).chars().filter(|c| !c.is_control()).take(56).collect();
+        let Some(nome) = std::iter::once(base.clone()).chain((2..100).map(|n| format!("{base} {n}"))).find(|n| !v.iter().any(|x| x.nome == *n)) else { continue };
+        v.push(DaGhub { modello: modello.into(), nome, dpi: dpi as u32, frequenza: hz as u32, lod: (lod - 1).clamp(0, 2) as i32, livelli, cavo: cavo.map(|c| c as u32) });
     }
     Some(v)
 }
@@ -340,20 +351,21 @@ pub struct LaFuori {
     quando: f64,
     pub ghub: Vec<DaGhub>,
     pub armoury: std::collections::BTreeMap<u8, Frame>,
-    /// Le date dei file all'ultima lettura: se non sono cambiate non si rilegge niente.
+    /// Le date dei file e i mouse all'ultima lettura: se non sono cambiati non si rilegge niente.
     date: Vec<Option<std::time::SystemTime>>,
+    modelli: Vec<&'static str>,
     /// Un trasferimento appena chiesto: si segna come fatto quando è arrivato davvero.
     in_arrivo: Option<(Da, String, f64)>,
 }
 impl Default for LaFuori {
     fn default() -> Self {
-        Self { quando: f64::NEG_INFINITY, ghub: vec![], armoury: Default::default(), date: vec![], in_arrivo: None }
+        Self { quando: f64::NEG_INFINITY, ghub: vec![], armoury: Default::default(), date: vec![], modelli: vec![], in_arrivo: None }
     }
 }
 impl LaFuori {
     /// Nelle prove non si leggono i programmi di questo PC: ci sono solo i dati messi qui.
     pub fn finta(ghub: Vec<DaGhub>, armoury: std::collections::BTreeMap<u8, Frame>) -> Self {
-        Self { quando: f64::INFINITY, ghub, armoury, date: vec![], in_arrivo: None }
+        Self { quando: f64::INFINITY, ghub, armoury, date: vec![], modelli: vec![], in_arrivo: None }
     }
 }
 /// Ogni quanti millisecondi si riguarda se là fuori è cambiato qualcosa.
@@ -388,6 +400,14 @@ impl crate::app::App {
         *self.sorgenti.get_or_insert_with(sorgenti)
     }
 
+    /// I mouse collegati che Aero conosce, senza doppioni.
+    fn modelli(&self) -> Vec<&'static str> {
+        let mut v: Vec<&'static str> = self.q.mouse.iter().map(|m| m.modello).filter(|m| !m.is_empty()).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     pub fn guarda_fuori(&mut self, ora: f64) {
         if ora - self.la_fuori.quando < RILEGGI {
             return;
@@ -396,15 +416,16 @@ impl crate::app::App {
         let di = |f: PathBuf| std::fs::metadata(f).and_then(|m| m.modified()).ok();
         let date: Vec<_> = [cartella("LOCALAPPDATA", "LGHUB/settings.db"), cartella("LOCALAPPDATA", "LGHUB/settings.db-wal")].into_iter()
             .chain((1..=6).map(|n| cartella_armoury().map(|c| c.join(format!("EffectInfomation_Profile{n}.xml"))))).map(|f| f.and_then(di)).collect();
-        let modello = self.mouse().map(|m| m.modello);
-        if date == self.la_fuori.date && (modello.is_none() || !self.la_fuori.ghub.is_empty()) {
+        let modelli = self.modelli();
+        if date == self.la_fuori.date && modelli == self.la_fuori.modelli {
             return;
         }
-        self.la_fuori.date = date;
-        // Se in questo istante l'altro programma sta scrivendo si tiene la lettura di prima.
-        if let Some(v) = self.mouse().and_then(|m| profili_ghub(m.modello)) {
-            self.la_fuori.ghub = v;
+        // Se in questo istante l'altro programma sta scrivendo si tiene la lettura di prima, e si riprova fra poco.
+        let letti = if modelli.is_empty() { Some(vec![]) } else { profili_ghub(&modelli) };
+        if let Some(v) = letti {
+            (self.la_fuori.ghub, self.la_fuori.modelli) = (v, modelli);
         }
+        self.la_fuori.date = date;
         let luci: std::collections::BTreeMap<u8, Frame> = (1..=6).filter_map(|n| Some((n, luce_armoury(n)?))).collect();
         if !luci.is_empty() {
             self.la_fuori.armoury = luci;
@@ -413,23 +434,24 @@ impl crate::app::App {
     /// Sotto che nome si ricorda un trasferimento, e l'impronta di ciò che c'è là adesso.
     fn chiave(&self, da: Da) -> Option<(String, String)> {
         match da {
-            Da::Ghub => Some((format!("ghub:{}", self.mouse()?.modello), impronta(&format!("{:?}", (!self.la_fuori.ghub.is_empty()).then_some(&self.la_fuori.ghub)?)))),
+            Da::Ghub => Some((format!("ghub:{}", self.modelli().join("+")), impronta(&format!("{:?}", (!self.la_fuori.ghub.is_empty()).then_some(&self.la_fuori.ghub)?)))),
             Da::Armoury => Some(("armoury".into(), impronta(&serde_json::to_string((!self.la_fuori.armoury.is_empty()).then_some(&self.la_fuori.armoury)?).ok()?))),
         }
     }
-    /// I profili di G HUB come li terrebbe Aero.
+    /// I profili di G HUB come li terrebbe Aero, ognuno al suo mouse.
     fn da_ghub(&self) -> Vec<crate::bozze::Profilo> {
-        let Some(m) = self.mouse() else { return vec![] };
-        self.la_fuori.ghub.iter()
-            .filter_map(|p| Some(crate::bozze::Profilo { name: p.nome.clone(), dpi: p.dpi as i32, rate: (p.frequenza / 125).checked_ilog2()? as i32, lod: p.lod, automatic: false, device_id: m.id.clone(), levels: None, wired: None }))
-            .filter(|p| p.valido(&m.id)).collect()
+        let passo = |hz: u32| (hz / 125).checked_ilog2();
+        self.q.mouse.iter().flat_map(|m| self.la_fuori.ghub.iter().filter(|p| p.modello == m.modello).filter_map(|p| Some(crate::bozze::Profilo {
+            name: p.nome.clone(), dpi: p.dpi as i32, rate: passo(p.frequenza)? as i32, lod: p.lod, automatic: false, device_id: m.id.clone(),
+            levels: crate::bozze::Livelli::da_elenco(&p.livelli, p.dpi), wired: p.cavo.and_then(passo).map(|c| c as u8),
+        })).filter(|p| p.valido(&m.id))).collect()
     }
     /// Se è già tutto qui, se è cambiato qualcosa o se non si è mai portato niente.
     pub fn stato_di(&mut self, da: Da, ora: f64) -> Stato {
         self.guarda_fuori(ora);
         let Some((nome, adesso)) = self.chiave(da) else { return Stato::Mai };
         let suoi = self.da_ghub();
-        let tutti = |io: &Self| suoi.iter().all(|p| io.q.profili.iter().any(|x| x.device_id == p.device_id && (&x.name, x.dpi, x.rate, x.lod) == (&p.name, p.dpi, p.rate, p.lod)));
+        let tutti = |io: &Self| suoi.iter().all(|p| io.q.profili.contains(p));
         // Quello appena chiesto vale solo se è arrivato davvero; se non arriva si torna a proporlo.
         if let Some((_, segno, da_quando)) = self.la_fuori.in_arrivo.clone().filter(|x| x.0 == da) {
             let arrivato = match da {
@@ -470,9 +492,8 @@ impl crate::app::App {
         match da {
             Da::Ghub => {
                 let Some(m) = self.mouse().cloned() else { return self.avvisa(ora, t("migraMouse"), true) };
-                let uguale = |p: &crate::bozze::Profilo, x: &crate::bozze::Profilo| x.device_id == p.device_id && (&x.name, x.dpi, x.rate, x.lod) == (&p.name, p.dpi, p.rate, p.lod);
                 let suoi = self.da_ghub();
-                let nuovi: Vec<_> = suoi.iter().filter(|p| !self.q.profili.iter().any(|x| uguale(p, x))).cloned().collect();
+                let nuovi: Vec<_> = suoi.iter().filter(|p| !self.q.profili.contains(p)).cloned().collect();
                 if suoi.is_empty() {
                     return self.avvisa(ora, t("migraNiente"), true);
                 }
@@ -589,15 +610,13 @@ mod prove {
         let dato = dato_ghub(db).expect("la tabella data");
         assert_eq!(dato.len(), 19202);
         let j: Value = serde_json::from_slice(&dato).expect("un JSON intero");
-        assert_eq!(profili_da(&j, "superlight2").unwrap(), [
-            DaGhub { nome: "G HUB · Desktop".into(), dpi: 1600, frequenza: 1000, lod: 1 },
-            DaGhub { nome: "G HUB · Gioco di prova".into(), dpi: 1230, frequenza: 4000, lod: 1 },
-        ]);
-        assert!(profili_da(&j, "g305").is_none());
+        let letti: Vec<_> = profili_da(&j, "superlight2").unwrap().into_iter().map(|p| (p.nome, p.dpi, p.frequenza, p.lod)).collect();
+        assert_eq!(letti, [("G HUB · Desktop".to_string(), 1600, 1000, 1), ("G HUB · Gioco di prova".into(), 1230, 4000, 1)]);
+        assert!(profili_da(&j, "g305").is_some_and(|v| v.is_empty()) && profili_da(&j, "sconosciuto").is_none());
         // Il G502 HERO ha la tabella semplice: si legge anche quella.
         let g502: Value = serde_json::json!({"applications": {"applications": [{"applicationId": "a", "name": "APPLICATION_NAME_DESKTOP"}]}, "profiles": {"profiles": [{"applicationId": "a", "assignments": [{"cardId": "c", "slotId": "g502hero_mouse_settings"}]}]},
             "cards": {"cards": [{"id": "c", "attribute": "MOUSE_SETTINGS", "mouseSettings": {"dpiTable": {"activeDpi": 1050, "defaultDpi": 800, "levels": [1050]}, "reportRate": {"value": 500}}}]}});
-        assert_eq!(profili_da(&g502, "g502").unwrap(), [DaGhub { nome: "G HUB · Desktop".into(), dpi: 1050, frequenza: 500, lod: 1 }]);
+        assert_eq!(profili_da(&g502, "g502").unwrap(), [DaGhub { modello: "g502".into(), nome: "G HUB · Desktop".into(), dpi: 1050, frequenza: 500, lod: 1, livelli: vec![1050], cavo: None }]);
         // Un file che non è un database, o tagliato a metà, non fa cadere niente.
         assert!(dato_ghub(b"non un database").is_none() && dato_ghub(&db[..6000]).is_none());
     }
@@ -649,6 +668,38 @@ mod prove {
         assert_eq!(con_novita(b.clone(), b"niente"), b);
     }
 
+    /// Tutto ciò che un profilo di G HUB dice: i livelli, la frequenza col cavo, più profili per lo stesso gioco, e ogni mouse.
+    #[test]
+    fn di_ghub_arriva_tutto() {
+        let j: Value = serde_json::from_str(r#"{
+            "applications":{"applications":[{"applicationId":"a","name":"APPLICATION_NAME_DESKTOP"},{"applicationId":"v","name":"Valorant"}]},
+            "profiles":{"profiles":[
+                {"applicationId":"a","name":"default","assignments":[{"slotId":"prox2wirelessmouse_mouse_sensitivity","cardId":"s"},{"slotId":"g502hero_mouse_settings","cardId":"t"},{"slotId":"g305_mouse_settings","cardId":"t"}]},
+                {"applicationId":"v","name":"PROFILE_NAME_DEFAULT","assignments":[{"slotId":"g502hero_mouse_settings","cardId":"u"}]},
+                {"applicationId":"v","name":"Cecchino","assignments":[{"slotId":"g502hero_mouse_settings","cardId":"u"}]},
+                {"applicationId":"v","name":"PROFILE_NAME_DEFAULT","assignments":[{"slotId":"g502hero_mouse_settings","cardId":"t"}]}]},
+            "cards":{"cards":[
+                {"id":"s","mouseSensitivity":{"activeDpiIndex":2,"presetId":"p"}},
+                {"id":"p","mouseSettings":{"advancedDpiTable":{"entries":{"1":{"dpi":800,"lod":1},"2":{"dpi":1600,"lod":3},"3":{"dpi":3200,"lod":2}}},"reportRate":{"value":1000,"wirelessRate":4000}}},
+                {"id":"t","mouseSettings":{"dpiTable":{"activeDpi":1050,"levels":[1050]},"reportRate":{"value":125}}},
+                {"id":"u","mouseSettings":{"dpiTable":{"activeDpi":2400,"levels":[1200,2400,3200,6400]},"reportRate":{"value":1000}}}]}}"#).unwrap();
+        let x = profili_da(&j, "superlight2").unwrap();
+        assert_eq!(x, [DaGhub { modello: "superlight2".into(), nome: "G HUB · Desktop".into(), dpi: 1600, frequenza: 4000, lod: 2, livelli: vec![800, 1600, 3200], cavo: Some(1000) }]);
+        let g: Vec<_> = profili_da(&j, "g502").unwrap().into_iter().map(|p| (p.nome, p.dpi, p.livelli.len())).collect();
+        assert_eq!(g, [("G HUB · Desktop".to_string(), 1050, 1), ("G HUB · Valorant".into(), 2400, 4), ("G HUB · Valorant · Cecchino".into(), 2400, 4), ("G HUB · Valorant 2".into(), 1050, 1)]);
+        assert_eq!(profili_da(&j, "g305").unwrap().len(), 1);
+        // Con due mouse collegati ognuno riceve i suoi, coi livelli che Aero sa usare.
+        let mut app = crate::app::App::nuova(std::env::temp_dir(), crate::preferenze::Preferenze::default());
+        let mut altro = crate::scatti::mouse_di_prova();
+        (altro.id, altro.modello) = ("altro".into(), "g502");
+        app.q.mouse = vec![crate::scatti::mouse_di_prova(), altro];
+        app.la_fuori = LaFuori::finta([profili_da(&j, "superlight2").unwrap(), profili_da(&j, "g502").unwrap()].concat(), Default::default());
+        let v = app.da_ghub();
+        assert_eq!((v.len(), v.iter().filter(|p| p.device_id == "altro").count()), (5, 4));
+        let l = v[0].levels.unwrap();
+        assert_eq!((&l.dpi[..3], l.enabled, l.stage, v[0].wired, v[0].rate), (&[800, 1600, 3200][..], [true, true, true, false, false], 1, Some(3), 5));
+    }
+
     /// Mai portato, poi verde, poi ambra se là cambia qualcosa, poi di nuovo verde.
     #[test]
     fn il_tasto_dice_se_e_gia_tutto_qui() {
@@ -656,7 +707,7 @@ mod prove {
         use crate::motore::Comando;
         let dir = std::env::temp_dir().join(format!("aero-stato-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let g = |dpi| vec![DaGhub { nome: "G HUB · Desktop".into(), dpi, frequenza: 1000, lod: 1 }];
+        let g = |dpi| vec![DaGhub { modello: "superlight2".into(), nome: "G HUB · Desktop".into(), dpi, frequenza: 1000, lod: 1, livelli: vec![400, dpi, 3200], cavo: None }];
         let mut app = crate::app::App::nuova(dir.clone(), crate::preferenze::Preferenze::default());
         app.q.mouse = vec![crate::scatti::mouse_di_prova()];
         app.la_fuori = LaFuori::finta(g(800), Default::default());
@@ -716,7 +767,7 @@ mod prove {
     #[ignore = "legge i dati veri di G HUB e Armoury Crate"]
     fn dal_vivo() {
         println!("sorgenti {:?}", sorgenti());
-        println!("G HUB {:?}", profili_ghub("superlight2"));
+        println!("G HUB {:?}", profili_ghub(&["superlight2", "g502", "g305"]));
         println!("solo dal file principale {:?}", std::fs::read(file_ghub().unwrap()).ok().and_then(|b| dato_ghub(&b)).and_then(|d| profili_da(&serde_json::from_slice(&d).ok()?, "superlight2")));
         for n in 1..=6 {
             println!("Armoury {n}: {:?}", luce_armoury(n).map(|q| (q.effect, q.brightness, q.speed, q.color, q.color2, q.color3, q.random, q.direction)));

@@ -107,6 +107,8 @@ pub struct Quadro {
     pub silenzioso: bool,
     pub ghub: bool,
     pub avviso: Option<String>,
+    /// Com'è andata l'ultima importazione da un file: quale, quanti profili nuovi e quanti scartati.
+    pub importati: (u32, usize, usize),
     /// Numero dell'ultimo comando già eseguito: dice se il quadro contiene ciò che si è appena chiesto.
     pub visto: u64,
 }
@@ -646,6 +648,13 @@ impl<M: Mondo> Motore<M> {
             }
             Comando::ApplicaProfilo(_, i) => {
                 let p = self.q.profili.get(i).cloned().ok_or("valori")?;
+                // Con i suoi livelli, se li ha e se questo mouse li sa usare tutti.
+                let sa = |m: &MouseQ, l: &Livelli| (0..5).all(|i| !l.enabled[i] || m.dpis.binary_search(&u32::from(l.dpi[i])).is_ok());
+                if let Some(l) = p.levels.filter(|l| !p.automatic && l.buoni() && self.mio(id).is_some_and(|m| sa(m, l))) {
+                    self.archivi.entry(id.into()).or_default().levels = Some(l);
+                    self.mio(id).unwrap().livelli = l;
+                    self.salva()?;
+                }
                 self.accoda(id, Sessione { dpi: p.dpi as u32, frequenza: p.rate as u8, lod: p.lod as u8 + 1 }, ora)?;
             }
             Comando::EliminaProfilo(i, p) => {
@@ -660,18 +669,53 @@ impl<M: Mondo> Motore<M> {
             }
             Comando::ImportaProfili(_, ref f) | Comando::AggiornaProfili(_, ref f) => {
                 let b = std::fs::read(f).map_err(|_| "file")?;
-                let v: Vec<Profilo> = if b.len() > 1_000_000 { return Err("file".into()) } else { serde_json::from_slice(&b).map_err(|_| "file")? };
-                let v: Vec<Profilo> = v.into_iter().map(|p| Profilo { device_id: id.into(), automatic: false, levels: None, wired: None, ..p }).collect();
-                if v.len() > 100 || v.len() + self.q.profili.len() > 200 || v.iter().any(|p| !p.valido(id)) {
+                let v: Vec<serde_json::Value> = if b.len() > 1_000_000 { return Err("file".into()) } else { serde_json::from_slice(&b).map_err(|_| "file")? };
+                if v.len() > 200 {
                     return Err("file".into());
                 }
-                for p in v {
-                    match self.q.profili.iter_mut().find(|x| matches!(c, Comando::AggiornaProfili(..)) && !x.automatic && x.device_id == id && x.name == p.name) {
-                        Some(x) => *x = p,
+                // Quelli preparati da Aero dicono già di quale mouse sono; da un file vanno al mouse che si sta guardando.
+                let aggiorna = matches!(c, Comando::AggiornaProfili(..));
+                let (mut nuovi, mut uguali, mut scartati) = (0, 0, 0);
+                for v in v {
+                    let Ok(p) = serde_json::from_value::<Profilo>(v) else {
+                        scartati += 1;
+                        continue;
+                    };
+                    let suo = if aggiorna && self.q.mouse.iter().any(|m| m.id == p.device_id) { p.device_id.clone() } else { id.to_string() };
+                    let mut p = Profilo { device_id: suo.clone(), automatic: false, levels: p.levels.filter(Livelli::buoni), wired: p.wired.filter(|w| *w <= 6), ..p };
+                    // Uno sbagliato resta fuori: gli altri arrivano lo stesso.
+                    if !p.valido(&suo) || self.q.profili.len() >= 200 {
+                        scartati += 1;
+                        continue;
+                    }
+                    if self.q.profili.contains(&p) {
+                        uguali += 1;
+                        continue;
+                    }
+                    let c_e = |q: &Quadro, nome: &str| q.profili.iter().position(|x| !x.automatic && x.device_id == suo && x.name == nome);
+                    match c_e(&self.q, &p.name) {
+                        Some(i) if aggiorna => self.q.profili[i] = p,
+                        Some(_) => {
+                            // Stesso nome ma valori diversi: entrambi, e si distinguono.
+                            let base: String = p.name.chars().take(56).collect();
+                            if let Some(nome) = (2..100).map(|n| format!("{base} {n}")).find(|n| c_e(&self.q, n).is_none()) {
+                                p.name = nome;
+                            }
+                            self.q.profili.push(p);
+                        }
                         None => self.q.profili.push(p),
                     }
+                    nuovi += 1;
                 }
-                self.salva_profili()?;
+                if nuovi + uguali == 0 {
+                    return Err("file".into());
+                }
+                if nuovi > 0 {
+                    self.salva_profili()?;
+                }
+                if !aggiorna {
+                    self.q.importati = (self.q.importati.0 + 1, nuovi, scartati);
+                }
             }
             Comando::EsportaProfili(_, f) => {
                 let v: Vec<&Profilo> = self.q.profili.iter().filter(|p| p.device_id == id).collect();
@@ -925,6 +969,46 @@ mod prove {
         arrivato.mouse[0].letto.batteria = Some(50);
         arrivato.tieni_scelte(&locale);
         assert_eq!((arrivato.mouse[0].livelli.dpi[0], arrivato.mouse[0].letto.batteria), (1000, Some(50)));
+    }
+
+    /// Un file importato: i livelli restano, uno sbagliato non blocca gli altri, niente doppioni, e applicarlo porta tutto.
+    #[test]
+    fn importare_tiene_i_livelli_e_scarta_solo_gli_sbagliati() {
+        let mut b = Banco::nuovo("importa");
+        let livelli = Livelli::da_elenco(&[400, 1200, 3200], 1200).unwrap();
+        let p = |nome: &str, dpi: i32, l: Option<Livelli>| Profilo { name: nome.into(), dpi, rate: 3, lod: 1, automatic: false, device_id: "di un altro PC".into(), levels: l, wired: None };
+        let f = b.dir.join("miei.json");
+        let scrivi = |v: &[Profilo], altro: &str| {
+            let mut j = serde_json::to_value(v).unwrap();
+            j.as_array_mut().unwrap().extend(serde_json::from_str::<Vec<serde_json::Value>>(altro).unwrap());
+            crate::sistema::scrivi_file(&f, j.to_string().as_bytes()).unwrap();
+        };
+        let miei = |b: &Banco| b.m.q.profili.iter().filter(|p| !p.automatic).cloned().collect::<Vec<_>>();
+        scrivi(&[p("Gioco", 1200, Some(livelli)), p("", 800, None)], r#"[{"Name":"rotto"}, 7]"#);
+        b.fai(Comando::ImportaProfili(ID.into(), f.clone()));
+        assert_eq!((b.m.q.avviso.clone(), b.m.q.importati), (None, (1, 1, 3)));
+        assert_eq!((miei(&b).len(), miei(&b)[0].levels, miei(&b)[0].device_id.as_str()), (1, Some(livelli), ID));
+        // Lo stesso file un'altra volta non aggiunge niente; un altro con lo stesso nome sì, e si distingue.
+        scrivi(&[p("Gioco", 1200, Some(livelli)), p("Gioco", 1600, None)], "[]");
+        b.fai(Comando::ImportaProfili(ID.into(), f.clone()));
+        assert_eq!((b.m.q.importati, miei(&b).iter().map(|p| (p.name.clone(), p.dpi)).collect::<Vec<_>>()), ((2, 1, 0), vec![("Gioco".into(), 1200), ("Gioco 2".into(), 1600)]));
+        // Applicarlo porta il DPI e i suoi livelli, e si ricordano.
+        let i = b.m.q.profili.iter().position(|p| p.name == "Gioco").unwrap();
+        b.fai(Comando::ApplicaProfilo(ID.into(), i));
+        b.avanti(1000);
+        assert_eq!((b.q().letto.x, b.q().livelli), (1200, livelli));
+        // Quelli preparati da Aero vanno al mouse che dicono, e con lo stesso nome si aggiornano.
+        let suo = Profilo { device_id: ID.into(), ..p("Gioco", 800, None) };
+        scrivi(&[suo], "[]");
+        b.fai(Comando::AggiornaProfili(ID.into(), f.clone()));
+        assert_eq!((miei(&b).len(), miei(&b)[0].dpi, b.m.q.importati.0), (2, 800, 2));
+        // Niente di buono: lo si dice, e non cambia nulla.
+        scrivi(&[], "[1, 2]");
+        b.fai(Comando::ImportaProfili(ID.into(), f.clone()));
+        assert_eq!((b.m.q.avviso.as_deref(), miei(&b).len()), (Some("file"), 2));
+        // Livelli senza senso non entrano.
+        assert!(Livelli::da_elenco(&[400, 800], 1600).is_none() && Livelli::da_elenco(&[], 800).is_none() && Livelli::da_elenco(&[800, 90000], 800).is_none());
+        assert!(!Livelli { stage: 9, ..livelli }.buoni() && !Livelli { stage: 4, ..livelli }.buoni());
     }
 
     #[test]

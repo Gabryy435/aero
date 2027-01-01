@@ -2,6 +2,24 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 2.0.0-beta
+
+**New**
+
+- The G502 HERO is drawn again from scratch on the proportions of the real mouse, in the simple and in the realistic look
+- The wheel of the G502 HERO turns while you scroll also when Aero shows the photo of the mouse
+- What's new in the version you have is always on the Information page
+
+**Better**
+
+- Bringing profiles over from G HUB: DPI levels and the wired polling rate come too, a game with more than one profile keeps them all, and all connected mice are done at once. The G305 is included, but nobody has tried it yet
+- Applying a saved profile brings its DPI levels with it
+- Importing profiles from a file keeps their DPI levels, skips what you already have, and one bad entry no longer stops the others
+
+**Fixed**
+
+- On the drawing of the G502 HERO, Forward and Back were shown in the place of G7 and G8
+
 ## 1.9.0-beta
 
 **New**

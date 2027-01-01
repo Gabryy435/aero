@@ -824,6 +824,11 @@ impl Finestra {
         for f in std::mem::take(&mut *self.luci.frecce.lock().unwrap()) {
             self.app.freccia_con_fn(f);
         }
+        let (giro, nuovi, scartati) = self.app.q.importati;
+        if giro != ultimo.importati.0 {
+            let n = crate::lingue::con(if scartati > 0 { "importatiMeta" } else { "importatiProfili" }, nuovi);
+            self.app.avvisa(crate::luci::orologio() * 1000., if nuovi == 0 { t("giaTrasferito") } else { &n }, scartati > 0);
+        }
         if let Some(e) = self.app.q.avviso.clone().filter(|e| ultimo.avviso.as_ref() != Some(e)) {
             let ora = crate::luci::orologio() * 1000.;
             self.app.avvisa(ora, errore(&e), true);

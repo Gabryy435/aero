@@ -88,7 +88,8 @@ enum Chiave {
     Glifo(char),
 }
 
-const FOTO_G502: u8 = 2;
+/// Dove sta la rotella nella foto del G502: il suo centro, e quanto è grande rispetto a quella disegnata.
+const FOTO_G502: (f32, f32, f32) = (5.15, 40.2, 0.85);
 
 /// Quanto del disegno dello sfondo si vede attraverso il vetro.
 const SEGNO_NEL_VETRO: f32 = 0.28;
@@ -1024,7 +1025,7 @@ impl Tela {
     /// Le righe della rotella. `giro` conta gli scatti: in su salgono, perché il dito le spinge lontano da sé.
     /// Il modello dice dove sta la rotella: 0 G305, 1 G502, altrimenti il SUPERLIGHT.
     fn righe_rotella(&self, modello: Option<u8>, x: f32, y: f32, s: f32, giro: f32, c: Colore) {
-        let (cx, prima, su, giu) = match modello { Some(0) => (0., 16.5, 14.5, 33.6), Some(FOTO_G502) => (5.2, 33.2, 33., 48.5), Some(_) => (0.4, 24., 22.6, 40.5), None => (0., 19.02, 16.2, 33.9) };
+        let (cx, prima, su, giu) = match modello { Some(0) => (0., 16.5, 14.5, 33.6), Some(_) => (0.55, 24., 22.6, 40.5), None => (0., 19.02, 16.2, 33.9) };
         let (x, avanti) = (x + cx * s, giro.rem_euclid(1.));
         for i in 0..8 {
             let v = prima + 2.5 * (i as f32 - avanti);
@@ -1042,10 +1043,28 @@ impl Tela {
         let o = |c: Colore| c.alfa(opacita);
         let [corpo, tasti, bordo, ruota] = Self::guscio_piatto(t, tinta);
         self.figura(Chiave::Pezzo(modello, 0), x, y, s, Some(o(corpo)), Some((o(bordo), 1.25)), true);
-        for (i, luce) in [(9, None), (3, None), (1, Some(0)), (2, Some(1)), (4, Some(2)), (5, None), (6, None), (7, Some(3)), (8, Some(4))] {
+        // Il G502 ha più pezzi: prima ciò che sta sotto, poi i tasti.
+        let parti: &[(u8, Option<usize>)] = if modello == 1 {
+            self.figura(Chiave::Pezzo(1, 14), x, y, s, None, Some((o(bordo.verso(corpo, 0.35)), 1.)), true);
+            &[(9, None), (13, None), (3, None), (10, None), (11, None), (12, None), (1, Some(0)), (2, Some(1)), (4, Some(2)), (5, None), (6, None), (7, Some(3)), (8, Some(4))]
+        } else {
+            &[(9, None), (3, None), (1, Some(0)), (2, Some(1)), (4, Some(2)), (5, None), (6, None), (7, Some(3)), (8, Some(4))]
+        };
+        for &(i, luce) in parti {
             let f = luce.map_or(0., |l: usize| luci[l]);
-            let pieno = if i == 9 && modello == 0 { None } else { Some(o(match i { 4 => ruota, 3 => corpo.verso(bordo, 0.3), _ => tasti }.verso(t.accento, f))) };
+            let suo = match i {
+                4 => ruota,
+                3 => corpo.verso(bordo, 0.3),
+                10 => corpo.verso(Colore::hex(0), 0.35),
+                13 => corpo.verso(bordo, 0.4),
+                9 if modello == 1 => corpo.verso(bordo, 0.14),
+                _ => tasti,
+            };
+            let pieno = if i == 9 && modello == 0 { None } else { Some(o(suo.verso(t.accento, f))) };
             self.figura(Chiave::Pezzo(modello, i), x, y, s, pieno, Some((o(bordo.verso(t.accento, f)), 1.25)), true);
+        }
+        if modello == 1 {
+            self.figura(Chiave::Pezzo(1, 15), x, y, s, None, Some((o(tasti.verso(t.testo, 0.85)), 1.6)), true);
         }
         self.righe_rotella(Some(modello), x, y, s, giro, o(Self::riga_rotella(t, tinta, corpo)));
     }
@@ -2963,10 +2982,11 @@ impl Tela {
                 // L'ala per il pollice è più bassa, in ombra, e il dorso ha la sua piega lucida.
                 g.figura_sfumata(p(9), x, y, s, (-41., 0.), (-26., 0.), &[(0., c(0x2e3033)), (0.45, c(0x1c1d1f)), (1., c(0x0c0d0e))]);
                 g.figura(p(9), x, y, s, None, Some((n(0xffffff).alfa(0.1), 0.25)), false);
-                for (a, b) in [((-25.6, 84.), (-9., 99.)), ((-9., 99.), (-1.6, 105.)), ((-1.6, 105.), (-1.2, 123.6))] {
-                    g.linea((x + a.0 * s, y + a.1 * s), (x + b.0 * s, y + b.1 * s), (1.3 * s).max(0.6), n(0).alfa(0.6));
-                    g.linea((x + (a.0 + 0.7) * s, y + (a.1 + 0.5) * s), (x + (b.0 + 0.7) * s, y + (b.1 + 0.5) * s), (0.35 * s).max(0.4), n(0xffffff).alfa(0.16));
-                }
+                g.figura(p(14), x, y, s, None, Some((n(0).alfa(0.6), 1.2)), false);
+                g.figura(p(14), x + 0.6 * s, y + 0.5 * s, s, None, Some((n(0xffffff).alfa(0.12), 0.3)), false);
+                g.figura_sfumata(p(13), x, y, s, (-30., 50.), (-22., 54.), &[(0., c(0x17181a)), (0.4, c(0x55585d)), (1., c(0x2b2d30))]);
+                g.figura(p(13), x, y, s, None, Some((n(0xffffff).alfa(0.16), 0.2)), false);
+                g.figura(p(15), x, y, s, None, Some((n(0xffffff).alfa(0.55), 0.7)), false);
             }
             for (i, verso) in [(1u8, -1f32), (2, 1.)] {
                 let k = p(i);
@@ -2980,7 +3000,10 @@ impl Tela {
             // Il canale è lucido: un riflesso netto da un lato solo.
             g.figura_sfumata(p(3), x, y, s, (-5.5, 0.), (5., 0.), &[(0., n(0x2c2e31)), (0.16, n(0x0a0b0c)), (0.7, n(0x060707)), (0.9, n(0x1f2123)), (1., n(0x0a0b0c))]);
             g.figura(p(3), x, y, s, None, Some((n(0xffffff).alfa(0.08), 0.2)), false);
-            for i in [5u8, 6, 7, 8] {
+            if modello == 1 {
+                g.figura(p(10), x, y, s, Some(n(0x050506)), Some((n(0xffffff).alfa(0.1), 0.2)), false);
+            }
+            for &i in if modello == 1 { &[5u8, 6, 7, 8, 11, 12][..] } else { &[5, 6, 7, 8] } {
                 if modello == 0 && i == 6 {
                     g.figura(p(6), x, y, s, Some(n(0x08090a)), Some((n(0xffffff).alfa(0.18), 0.12)), false);
                     continue;
@@ -2992,23 +3015,6 @@ impl Tela {
                 g.figura_sfumata(p(i), x, y, s, da, a, &[(0., t(0x1b1c1e)), (0.3, t(0x4a4d52)), (0.6, t(0x35373b)), (1., t(0x1c1d1f))]);
                 g.figura(p(i), x, y, s, None, Some((n(0xffffff).alfa(0.15), 0.2)), false);
             }
-        };
-        // Ferma nella copia la plastica, la rotella si disegna ogni volta: gira.
-        let rotella = |g: &mut Self| {
-            let n = Colore::hex;
-            let (su, giu, cx) = if modello == 1 { (21.6, 41.4, 0.4) } else { (13.5, 34.5, 0.) };
-            g.figura_sfumata(p(4), x, y, s, (0., su), (0., giu), &[(0., n(0x0a0a0b)), (0.2, n(0x2b2c2f)), (0.42, n(0x5a5d62)), (0.5, n(0x63666b)), (0.62, n(0x44464a)), (0.84, n(0x1d1e20)), (1., n(0x070708))]);
-            let (mezzo, raggio) = ((su + giu) / 2., (giu - su) / 2.);
-            let righe = if modello == 1 { 7 } else { 15 };
-            for i in 0..=righe {
-                let a = ((i as f32 + 0.5 - giro.rem_euclid(1.)) / righe as f32 * 2. - 1.) * std::f32::consts::FRAC_PI_2 * 0.94;
-                let (v, f) = (mezzo + raggio * 0.97 * a.sin(), a.cos());
-                if f < 0.08 || a > 1.5 {
-                    continue;
-                }
-                g.linea((x + (cx - 3.5) * s, y + v * s), (x + (cx + 3.5) * s, y + v * s), (if modello == 1 { 1.1 } else { 0.5 } * f * s).max(0.4), n(0).alfa(0.35 + 0.35 * f));
-            }
-            g.figura_sfumata(p(4), x, y, s, (cx - 4., 0.), (cx + 4., 0.), &[(0., n(0).alfa(0.75)), (0.25, n(0).alfa(0.)), (0.75, n(0).alfa(0.)), (1., n(0).alfa(0.8))]);
         };
         let velo = opacita < 0.996;
         if velo {
@@ -3022,7 +3028,8 @@ impl Tela {
             self.scorta(&[612., s, f32::from(modello)], t, area, |g, o| ombra(g, x - o.0, y - o.1));
             self.scorta(&[611., s, f32::from(modello), tinta as u8 as f32], t, area, |g, o| corpo(g, x - o.0, y - o.1));
         }
-        rotella(self);
+        // Ferma nella copia la plastica, la rotella si disegna ogni volta: gira.
+        self.ruota_vera(modello, x, y, s, giro, false);
         for (i, l) in [(1u8, 0usize), (2, 1), (4, 2), (7, 3), (8, 4)] {
             if luci[l] > 0.004 {
                 self.figura(p(i), x, y, s, Some(t.accento.alfa(luci[l] * 0.62)), None, true);
@@ -3032,11 +3039,38 @@ impl Tela {
             self.fine_velo();
         }
     }
-    /// Sopra una foto la rotella non può girare: mentre si scorre le passano sopra le sue scanalature.
+    /// La rotella di G305 e G502, a che punto del giro è: di gomma scura, o di metallo come nella foto del G502.
+    fn ruota_vera(&mut self, modello: u8, x: f32, y: f32, s: f32, giro: f32, metallo: bool) {
+        let (n, k) = (Colore::hex, Chiave::Pezzo(modello, 4));
+        let tinte = if metallo { [0x3a3936, 0x8f8d86, 0xa9a7a0, 0x94928b, 0x73716a, 0x45433e, 0x1b1a18] } else { [0x0a0a0b, 0x2b2c2f, 0x5a5d62, 0x63666b, 0x44464a, 0x1d1e20, 0x070708] };
+        let fermate: Vec<(f32, Colore)> = [0., 0.2, 0.42, 0.5, 0.62, 0.84, 1.].into_iter().zip(tinte.map(n)).collect();
+        let (su, giu, cx, meta) = if modello == 1 { (21.6, 41.4, 0.55, 2.9) } else { (13.5, 34.5, 0., 3.5) };
+        self.figura_sfumata(k, x, y, s, (0., su), (0., giu), &fermate);
+        let (mezzo, raggio) = ((su + giu) / 2., (giu - su) / 2.);
+        let righe = if modello == 1 { 7 } else { 15 };
+        for i in 0..=righe {
+            let a = ((i as f32 + 0.5 - giro.rem_euclid(1.)) / righe as f32 * 2. - 1.) * std::f32::consts::FRAC_PI_2 * 0.94;
+            let (v, f) = (mezzo + raggio * 0.97 * a.sin(), a.cos());
+            if f < 0.08 || a > 1.5 {
+                continue;
+            }
+            self.linea((x + (cx - meta) * s, y + v * s), (x + (cx + meta) * s, y + v * s), (if modello == 1 { 1.1 } else { 0.5 } * f * s).max(0.4), n(0).alfa(0.35 + 0.35 * f));
+        }
+        self.figura_sfumata(k, x, y, s, (cx - meta - 0.5, 0.), (cx + meta + 0.5, 0.), &if metallo { [(0., n(0).alfa(0.3)), (0.12, n(0).alfa(0.)), (0.88, n(0).alfa(0.)), (1., n(0).alfa(0.35))] } else { [(0., n(0).alfa(0.75)), (0.25, n(0).alfa(0.)), (0.75, n(0).alfa(0.)), (1., n(0).alfa(0.8))] });
+    }
+
+    /// Sopra una foto la rotella non può girare da sé: mentre si scorre ce n'è una disegnata, che poi svanisce.
     pub fn rotella_in_foto(&mut self, modello: Option<u8>, x: f32, y: f32, s: f32, giro: f32, forza: f32) {
-        if !self.muta && forza > 0.01 {
+        if self.muta || forza <= 0.01 {
+            return;
+        }
+        if modello == Some(1) {
             // Nella foto del G502 c'è anche il cavo: il mouse è più piccolo e più in basso.
-            let modello = if modello == Some(1) { Some(FOTO_G502) } else { modello };
+            let k = s * FOTO_G502.2;
+            self.velo(rett(x, y + 28. * s, 11. * s, 26. * s), forza);
+            self.ruota_vera(1, x + FOTO_G502.0 * s - 0.55 * k, y + FOTO_G502.1 * s - 31.5 * k, k, giro, true);
+            self.fine_velo();
+        } else {
             self.righe_rotella(modello, x, y, s, giro, Colore::hex(0xffffff).alfa(0.5 * forza));
         }
     }
