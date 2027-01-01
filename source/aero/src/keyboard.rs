@@ -192,6 +192,12 @@ pub struct Frame {
     pub pace: Option<u8>,
     #[serde(default = "default_direction")]
     pub direction: String,
+    /// How wide the bands of wave and ripple are, 0 to 2. Wide when it is not said, as in Armoury Crate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u8>,
+    /// Which of Armoury Crate's ready gradients a wave with automatic colors uses, 1 to 7; the full rainbow when it is not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<u8>,
 }
 
 fn normal_speed() -> u8 {
@@ -217,6 +223,8 @@ impl Frame {
             || (self.color2.is_none() && !self.more.is_empty())
             || self.speed > 4
             || self.pace.is_some_and(|p| p > 100)
+            || self.width.is_some_and(|w| w > 2)
+            || self.pattern.is_some_and(|p| !(1..=7).contains(&p))
             || !DIRECTIONS.contains(&self.direction.as_str())
             || !effects(provider).contains(&self.effect.as_str())
             || self.brightness > 100
@@ -224,6 +232,12 @@ impl Frame {
             return Err("invalidValues".into());
         }
         Ok(())
+    }
+
+    /// The keyboard runs its own effects, exactly as with Armoury Crate. Only what it cannot do alone is lit by Aero, key by
+    /// key: more than two colors in the effects where it holds two.
+    pub fn needs_help(&self) -> bool {
+        self.brightness > 0 && !self.random && !self.more.is_empty() && matches!(self.effect.as_str(), "breathing" | "reactive" | "starryNight" | "current" | "rainDrop")
     }
 
     /// Effects that answer to the keys. Aero lights them too: only then do the keyboard and the preview share one
@@ -476,6 +490,8 @@ pub struct Controller {
     aura: Box<dyn Aura>,
     device: Option<Connected>,
     generation: u64,
+    /// The connection whose effect was sent again.
+    renewed: u64,
     read_only: bool,
     interrupt: Arc<Interrupt>,
     /// The keyboard and lighting Aero is animating key by key right now.
@@ -507,6 +523,7 @@ impl Controller {
             aura,
             device: None,
             generation: 0,
+            renewed: 0,
             read_only,
             interrupt,
             streaming: None,
@@ -573,7 +590,22 @@ impl Controller {
 
     /// Whether the effect in use needs to know which keys are being pressed.
     pub fn wants_touches(&self) -> bool {
-        self.followed().is_some_and(|(_, f)| f.wants_touches())
+        self.followed().is_some_and(|(_, f)| f.wants_touches() && f.needs_help())
+    }
+
+    /// The keyboard may still be running an effect sent by an earlier Aero, in an older way: once per connection, before any
+    /// other command, it gets the same choice again. Nothing is sent when another program took over.
+    pub fn renew(&mut self) {
+        if self.renewed == self.generation || self.device.is_none() {
+            return;
+        }
+        self.renewed = self.generation;
+        if self.device.as_ref().is_some_and(|d| d.accepted.is_some()) {
+            return;
+        }
+        if let Some((id, f)) = self.followed().filter(|(_, f)| f.running_effect() != "static" && !f.needs_help()) {
+            let _ = self.usb.apply(&id, &f);
+        }
     }
 
     /// One frame of Aero's own animation, so the keys show exactly what the previews show.
@@ -1277,6 +1309,8 @@ mod tests {
                 random: false,
                 speed: 2, pace: None,
                 direction: "right".into(),
+                width: None,
+                pattern: None,
             },
         }
     }
@@ -1783,6 +1817,32 @@ mod tests {
         assert!(!desk.controller.as_mut().unwrap().stream(&mut paint), "someone changed it meanwhile");
     }
 
+    /// The keyboard runs its own effects, as with Armoury Crate. After an update it gets the saved one again, once, because
+    /// an earlier Aero sent it in another way; nothing if somebody else took over, or if the color stands still.
+    #[test]
+    fn the_keyboard_runs_its_own_effects() {
+        let many = |effect: &str, random| Frame { color2: Some("#00FF00".into()), more: vec!["#0000FF".into()], random, ..choice(effect).frame };
+        for e in falchion::EFFECTS {
+            let two = ["breathing", "reactive", "starryNight", "current", "rainDrop"].contains(&e);
+            assert_eq!(many(e, false).needs_help(), two, "{e}");
+            assert!(!many(e, true).needs_help() && !choice(e).frame.needs_help(), "{e}");
+        }
+        let mut desk = Desk::new("own-effects");
+        desk.set("hid", "wave").unwrap();
+        desk.controller.as_mut().unwrap().renew();
+        let sent = |desk: &Desk| desk.log().iter().filter(|l| l.starts_with("usb")).count();
+        let before = sent(&desk);
+        desk.controller.as_mut().unwrap().renew();
+        assert_eq!(sent(&desk), before, "just chosen: it is already the new one");
+        desk.restart();
+        for _ in 0..4 { desk.controller.as_mut().unwrap().renew() }
+        assert_eq!((sent(&desk), desk.log().last().unwrap().as_str()), (before + 1, "usb #A879FF 60 wave"));
+        desk.bench.world().effect = Some("ripple");
+        desk.restart();
+        desk.controller.as_mut().unwrap().renew();
+        assert_eq!(sent(&desk), before + 1, "somebody else's effect is left alone");
+    }
+
     /// Aero disappears without a goodbye, as when Windows ends it: the keys stay frozen on the last frame.
     #[test]
     fn killed_while_painting_aero_gives_the_light_back_at_the_next_start() {
@@ -1797,7 +1857,7 @@ mod tests {
             desk.bench.world().effect = Some(frozen);
             desk.restart();
             assert_eq!(desk.log().last().unwrap(), "usb #A879FF 60 ripple", "{frozen}");
-            assert!(!desk.directory.join(PAINTING).exists() && desk.controller.as_ref().unwrap().wants_touches());
+            assert!(!desk.directory.join(PAINTING).exists() && !desk.controller.as_ref().unwrap().wants_touches());
         }
         // Someone else chose an effect in the meantime: it is theirs.
         assert!(desk.controller.as_mut().unwrap().stream(&mut paint));

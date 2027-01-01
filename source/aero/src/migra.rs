@@ -142,13 +142,10 @@ fn quadro_armoury(x: &str) -> Option<Frame> {
     // 240 è "spento"; gli altri numeri sono quelli della tastiera.
     let spento = effetto == 240;
     let nome = if spento { "static" } else { *crate::falchion::EFFECTS.get(usize::try_from(effetto).ok()?)? };
-    // L'arcobaleno di Armoury è un'onda con tutti i suoi colori: in Aero è l'onda "arcobaleno".
-    let arcobaleno = nome == "wave" && colori.len() > 4;
-    // Il giro si chiude da sé: l'ultima fermata, se è uguale alla prima, non serve.
-    if colori.len() > 2 && colori.first() == colori.last() {
-        colori.pop();
-    }
-    colori.truncate(if arcobaleno { 1 } else { crate::tastiera_vista::MASSIMI_COLORI });
+    // Un'onda coi colori di una sfumatura pronta è quella sfumatura; altrimenti sono colori scelti.
+    let uguale = |f: &[crate::falchion::Stop]| f.len() == colori.len() && f.iter().zip(&colori).all(|((_, [r, g, b]), c)| *c == format!("#{r:02X}{g:02X}{b:02X}"));
+    let pronta = (nome == "wave").then(|| (0..=7).find(|n| uguale(&crate::falchion::pattern(*n)))).flatten();
+    colori.truncate(if pronta.is_some() { 1 } else { crate::tastiera_vista::MASSIMI_COLORI });
     Some(Frame {
         color: colori.first().cloned().unwrap_or_else(|| "#FFFFFF".into()),
         // Cinque passi, da 0 a 4.
@@ -157,11 +154,13 @@ fn quadro_armoury(x: &str) -> Option<Frame> {
         color2: colori.get(1).cloned(),
         more: colori.get(2..).unwrap_or_default().to_vec(),
         color3: (fondo != [0; 3]).then(|| format!("#{:02X}{:02X}{:02X}", fondo[0], fondo[1], fondo[2])),
-        random: n("random") == Some(1) || arcobaleno,
+        random: n("random") == Some(1) || pronta.is_some(),
         // Armoury conta al contrario: 2 lenta, 1 normale, 0 veloce.
         speed: match n("speed") { Some(2) => 0, Some(0) => 4, _ => 2 },
-        pace: None,
-        direction: match n("direction") { Some(4) => "left", Some(6) => "up", Some(2) => "down", _ => "right" }.into(),
+        pace: Some(crate::falchion::PACES[match n("speed") { Some(2) => 0, Some(0) => 2, _ => 1 }]),
+        direction: match n("direction") { Some(1) => "downRight", Some(2) => "down", Some(3) => "downLeft", Some(4) => "left", Some(5) => "upLeft", Some(6) => "up", Some(7) => "upRight", Some(8) => "both", _ => "right" }.into(),
+        width: n("width").and_then(|w| u8::try_from(w).ok()).filter(|w| *w <= 2 && matches!(nome, "wave" | "ripple")),
+        pattern: pronta.filter(|p| *p > 0),
     })
 }
 

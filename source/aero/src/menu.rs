@@ -246,6 +246,10 @@ impl App {
         VERSI.iter().enumerate().map(|(i, (freccia, nome))| V { nota: (*freccia).into(), qui: self.quadro_luci.direzione == i, stacco: i == 4, ..v(idn("direzione m", i), t(nome)) }).collect()
     }
 
+    fn voci_spessore(&self) -> Vec<V> {
+        crate::tastiera_vista::SPESSORI.iter().enumerate().map(|(i, n)| V { qui: usize::from(self.quadro_luci.spessore) == i, ..v(idn("spessore m", i), t(n)) }).collect()
+    }
+
     /// Il predefinito e i cinque profili, ognuno con la luce che Aero ricorda; in fondo il salvataggio nella tastiera.
     /// La luce che Armoury Crate aveva in questo profilo, se è diversa da quella di adesso.
     fn luce_di_armoury(&self) -> Option<crate::keyboard::Frame> {
@@ -268,6 +272,7 @@ impl App {
             return match m {
                 Menu::MacroAltro => self.voci_macro_altro(),
                 Menu::Direzione => self.voci_direzione(),
+                Menu::Spessore => self.voci_spessore(),
                 Menu::ProfiloTastiera => self.voci_profilo_tastiera(),
                 _ => vec![],
             };
@@ -290,6 +295,7 @@ impl App {
                 e
             }
             Menu::Direzione => self.voci_direzione(),
+            Menu::Spessore => self.voci_spessore(),
             Menu::ProfiloTastiera => self.voci_profilo_tastiera(),
             Menu::MacroAltro => self.voci_macro_altro(),
             Menu::MacroAggiungi => vec![v(idn("aggiungi", 0), t("aggTasto")), v(idn("aggiungi", 1), t("aggClic")), v(idn("aggiungi", 2), t("aggPausa"))],
@@ -409,6 +415,12 @@ impl App {
                     _ => l.enabled[*i] = !l.enabled[*i],
                 }
                 self.prova_livelli(ui, l, prima, quale("livello m") == Some(0));
+            }
+            Menu::Spessore => {
+                if let Some(d) = quale("spessore m") {
+                    self.quadro_luci.spessore = d as u8;
+                    self.manda_luci(false);
+                }
             }
             Menu::Direzione => {
                 if let Some(d) = quale("direzione m") {

@@ -141,7 +141,7 @@ impl Luci {
                 let mut k = Controller::new(Box::new(FalchionUsb), Box::new(AuraHost::default()), sola_lettura, i);
                 // Con la finestra aperta la velocità la decide lei, anche mentre si trascina il cursore.
                 let v = vede.clone();
-                let istante = move |q: &crate::keyboard::Frame, t: f64| crate::effetti_tastiera::istante(crate::tastiera_vista::Cornice::da(q).velocita, t, !v.load(Ordering::Relaxed));
+                let istante = move |q: &crate::keyboard::Frame, t: f64| { let c = crate::tastiera_vista::Cornice::da(q); crate::effetti_tastiera::istante(c.effetto, c.velocita, t, !v.load(Ordering::Relaxed)) };
                 // Quando Aero dipinge la tastiera: la prossima immagine, e se lo sta facendo.
                 let (mut prossima, mut dipinge) = (Instant::now(), false);
                 let mut orecchio = Orecchio::default();
@@ -248,7 +248,9 @@ impl Luci {
                             }
                             prossima = (prossima + PASSO_TOCCHI).max(Instant::now()) + if dipinge { Duration::ZERO } else { Duration::from_millis(1200) };
                         } else if vede.load(Ordering::Relaxed) {
-                            dipinge = k.stream(&mut |quadro| crate::effetti_tastiera::dipingi(quadro, istante(quadro, orologio()), &[]));
+                            k.renew();
+                            // Gli effetti li fa la tastiera, come con Armoury Crate: Aero accende solo ciò che lei da sola non sa fare.
+                            dipinge = k.stream(&mut |quadro| if quadro.needs_help() { crate::effetti_tastiera::dipingi(quadro, istante(quadro, orologio()), &[]) } else { vec![] });
                             // Se non c'è nulla da dipingere, o la tastiera non risponde, si riprova con calma.
                             prossima = (prossima + PASSO).max(Instant::now()) + if dipinge { Duration::ZERO } else { Duration::from_millis(1200) };
                         } else {

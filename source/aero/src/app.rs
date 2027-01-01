@@ -69,6 +69,7 @@ pub enum Menu {
     Colore,
     /// Da che parte va l'arcobaleno: nove scelte, troppe per una fila di pulsanti.
     Direzione,
+    Spessore,
     /// Le icone fra cui scegliere per lo stile personale.
     Icone,
     /// I sei profili dentro la tastiera.
@@ -321,6 +322,8 @@ pub struct App {
     pub tavolozza: (u32, [f32; 3]),
     /// Tasti fisici premuti adesso e quelli toccati da poco, per disegno ed effetti.
     pub tasti_giu: Vec<usize>,
+    /// Il 6 e il 7 premuti insieme: da quando a quando ballano.
+    pub sei_sette: (f64, f64),
     /// I tasti premuti da poco: quale, quando, e il numero d'ordine.
     pub tocchi: Vec<(usize, f64, u32)>,
     pub conta_tocchi: u32,
@@ -345,7 +348,7 @@ impl App {
             pref, q: Quadro::default(), luci: luci::Stato::default(), attive: false, guasto_macro: None, arresto_preso: false, adesso: 0., scatti_rotella: 0., giro_rotella: (0., 0.), bhop_scelto: 300, ultimo_stile: -1e9, largo_quadro: 0., sinistro_fino: 0., effetti: vec![], sezione: Sezione::Home, tastiera: false,
             scelto: None, fonte: None, menu: None, uscita: None, pannello: None, pannello_ultimo: Pannello::Profili, scorri: 0., massimo_pannello: 0., messaggio: None, massimizzata: false, vetro_no: false,
             premuti: [false; 5], sopra_parte: None, mano: None, pref_viva: (0, 20), rinomina: None, programmi: vec![], cima: CIMA, pagina_imp: 0, accesa: None, da_indicare: vec![], indicati: vec![], detti: vec![], adottata: serde_json::Value::Null, indica: 0., scuro: true, pesi_t: [1., 0.], casa_mouse: (0., 0., 1.), casa_tastiera: (0., 0., 1.), volo: 0., volo_t: 0., spazio_testata: (0., 0.), spiega: None, anelli: vec![], ctrl: false, tolto: None, vista: None, scrive: None, macro_scelta: None, bozza_macro: None, registra: None,
-            cambia_tasto: None, conto: None, scorri_macro: 0., pause_prima: None, scorri_elenco: 0., scorri_pagina: 0., massimo_pagina: 0., lette: Default::default(), nome_profilo: String::new(), quadro_luci: Default::default(), scheda_t: 0, slot_colore: 0, aura_tutti: false, chiusura: None, da_admin: [false, true], armoury: (false, -1e9), blocchi: (Default::default(), -1e9), bloccando: None, scheda: crate::scheda_madre::Scheda::di_questo_pc(), energia: (vec![], None, -1e9), ventole: Default::default(), ventola_qui: 0, curva_mano: None, presa_punto: (0., 0.), foto: Default::default(), senza_foto: false, in_mano: None, aggiornamento: Default::default(), capsula: rett(0., 0., 0., 0.), firma_fine: 0., benvenuto: false, novita: false, aggiorna_subito: false, scorri_novita: 0., sorgenti: None, la_fuori: Default::default(), pillola_cerca: rett(0., 0., 0., 0.), dati: dati.clone(), consumo: None, peso_dati: None, alti_profili: [260.; 3], trascina: None, tavolozza: (0, [0.; 3]), tasti_giu: vec![], tocchi: vec![], conta_tocchi: 0, anima_pagina: false, vive: vec![], veste: None,
+            cambia_tasto: None, conto: None, scorri_macro: 0., pause_prima: None, scorri_elenco: 0., scorri_pagina: 0., massimo_pagina: 0., lette: Default::default(), nome_profilo: String::new(), quadro_luci: Default::default(), scheda_t: 0, slot_colore: 0, aura_tutti: false, chiusura: None, da_admin: [false, true], armoury: (false, -1e9), blocchi: (Default::default(), -1e9), bloccando: None, scheda: crate::scheda_madre::Scheda::di_questo_pc(), energia: (vec![], None, -1e9), ventole: Default::default(), ventola_qui: 0, curva_mano: None, presa_punto: (0., 0.), foto: Default::default(), senza_foto: false, in_mano: None, aggiornamento: Default::default(), capsula: rett(0., 0., 0., 0.), firma_fine: 0., benvenuto: false, novita: false, aggiorna_subito: false, scorri_novita: 0., sorgenti: None, la_fuori: Default::default(), pillola_cerca: rett(0., 0., 0., 0.), dati: dati.clone(), consumo: None, peso_dati: None, alti_profili: [260.; 3], trascina: None, tavolozza: (0, [0.; 3]), tasti_giu: vec![], sei_sette: (-1e9, -1e9), tocchi: vec![], conta_tocchi: 0, anima_pagina: false, vive: vec![], veste: None,
         }
     }
 

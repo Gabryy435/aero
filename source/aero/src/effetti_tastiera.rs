@@ -9,21 +9,21 @@ use crate::luci::{ALTA, LARGA};
 use crate::tastiera_vista::Cornice;
 use crate::tema::Colore;
 
-/// Quanto corre il tempo: da un sesto a quasi il doppio del ritmo misurato sui video, in modo che ogni tratto del
-/// cursore cambi la velocità della stessa proporzione. Il "Normale" di prima è a 40.
-pub fn corsa(velocita: u8) -> f32 {
-    0.18 * 10f32.powf(f32::from(velocita.min(100)) / 100.)
+/// Quanto corre il tempo: uno è la velocità normale di Armoury Crate, quella delle riprese. Le altre stanno a lei come i
+/// ritardi che la tastiera riceve.
+pub fn corsa(effetto: usize, velocita: u8) -> f32 {
+    crate::falchion::rate(crate::falchion::EFFECTS[effetto.min(9)], velocita)
 }
 
 /// A che punto sono gli effetti: l'istante da dare a `colore` perché, cambiando velocità, continuino da dove sono invece
 /// di saltare. Ce n'è uno solo, per la tastiera e per le anteprime. `comanda`: chi chiama decide la velocità, l'altro la segue.
-pub fn istante(velocita: u8, t: f64, comanda: bool) -> f64 {
+pub fn istante(effetto: usize, velocita: u8, t: f64, comanda: bool) -> f64 {
     static RITMO: std::sync::Mutex<(f64, f64, f32)> = std::sync::Mutex::new((0., 0., 0.));
     if cfg!(test) {
         return t;
     }
     let mut r = RITMO.lock().unwrap();
-    let mia = corsa(velocita);
+    let mia = corsa(effetto, velocita);
     if r.2 == 0. {
         *r = (t, t * f64::from(mia), mia);
     } else if comanda && r.2 != mia {
@@ -64,19 +64,39 @@ pub fn tinta(h: f32) -> Colore {
     // prima di mandarli alla tastiera (vedi `falchion::led`) li riporta ai colori pieni della ruota.
     Colore([c(5.), c(3.), c(1.), 1.].map(|v| v.powf(0.625)))
 }
-/// L'arcobaleno di Armoury Crate: sette fermate alla stessa distanza, l'ultima si riattacca alla prima.
-/// Sono i colori che la tastiera riceve anche quando l'effetto lo fa lei (vedi `falchion::RAINBOW`).
-pub fn arcobaleno(p: f32) -> Colore {
-    // Nell'elenco ASUS la prima fermata è a un settimo, l'ultima alla fine.
-    let q = p.rem_euclid(1.) * 7. + 6.;
-    let (i, f) = (q.floor() as usize, q - q.floor());
-    let c = |i: usize| crate::falchion::RAINBOW[i % 7].map(f32::from);
-    let (a, b) = (c(i), c(i + 1));
-    let v: [f32; 3] = std::array::from_fn(|k| (a[k] + (b[k] - a[k]) * f) / 255.);
+/// Le fermate di un'onda: quelle pronte di Armoury Crate o i colori scelti, alla stessa distanza dal primo all'ultimo.
+pub fn fermate(c: &Cornice) -> Vec<crate::falchion::Stop> {
+    if c.casuale {
+        return crate::falchion::pattern(c.disegno);
+    }
+    let mut v: Vec<[u8; 3]> = c.colori.iter().map(|v| [(v >> 16) as u8, (v >> 8) as u8, *v as u8]).collect();
+    // Con un colore solo l'onda va da quello al buio, altrimenti non si muoverebbe nulla.
+    if v.len() < 2 {
+        v.push([0; 3]);
+    }
+    crate::falchion::evenly(&v)
+}
+/// Il colore a un punto del giro, da 0 a 1. Come nella tastiera le fermate vanno dal 14 al 100 per cento: nel primo tratto
+/// l'ultimo colore torna al primo.
+pub fn sfuma(f: &[crate::falchion::Stop], p: f32) -> Colore {
+    let p = p.rem_euclid(1.);
+    let posto = |i: usize| 0.14 + 0.0086 * f[i].0;
+    let dopo = (0..f.len()).find(|&i| posto(i) >= p).unwrap_or(f.len() - 1);
+    let (a, da) = if dopo == 0 { (f.len() - 1, 0.) } else { (dopo - 1, posto(dopo - 1)) };
+    let q = ((p - da) / (posto(dopo) - da).max(0.001)).clamp(0., 1.);
+    let v: [f32; 3] = std::array::from_fn(|k| (f32::from(f[a].1[k]) * (1. - q) + f32::from(f[dopo].1[k]) * q) / 255.);
     let alto = v[0].max(v[1]).max(v[2]);
+    if alto <= 0. {
+        return Colore::hex(0);
+    }
     // A schermo i mezzi toni salgono come su un LED; `falchion::led` li riporta ai colori di ASUS.
     let v = v.map(|x| alto * (x / alto).powf(0.625));
     Colore([v[0], v[1], v[2], 1.])
+}
+/// L'arcobaleno di Armoury Crate: sette fermate alla stessa distanza, l'ultima si riattacca alla prima.
+#[cfg(test)]
+pub fn arcobaleno(p: f32) -> Colore {
+    sfuma(&crate::falchion::pattern(0), p)
 }
 /// Da zero a uno senza spigoli.
 fn dolce(x: f32) -> f32 {
@@ -105,7 +125,7 @@ pub fn colore(c: &Cornice, x: f32, y: f32, m: f32, t: impl Into<f64>, tocchi: &[
     let n_colori = c.colori.len().max(1);
     let di = |i: usize| c.colori.get(i % n_colori).map_or(Colore::hex(0), |v| Colore::hex(*v));
     let c1 = di(0);
-    let corsa = corsa(c.velocita);
+    let corsa = corsa(c.effetto, c.velocita);
     // In doppia precisione: Aero resta aperto per giorni, e il movimento deve restare liscio.
     let t = t.into() * f64::from(corsa);
     // Un giro di `periodo` secondi: quanti ne sono passati, e a che punto è questo da 0 a 1.
@@ -136,27 +156,24 @@ pub fn colore(c: &Cornice, x: f32, y: f32, m: f32, t: impl Into<f64>, tocchi: &[
         // Arcobaleno: una ruota intera di colori, larga poco più della tastiera, che passa in sei secondi.
         // Le fasce non sono dritte: ogni fila più in basso è indietro di circa un tasto (misurato sul video).
         4 => {
-            let traverso = (x + 1.1 * y) / 17.;
+            // Lo spessore: largo è quello di serie, misurato; medio e sottile sono una stima.
+            let passo = [6.5, 11., 17.][usize::from(c.spessore.min(2))];
+            let traverso = (x + 1.1 * y) / passo;
             // In diagonale i colori vanno verso un angolo; "dal centro" li apre verso i due lati.
             // Per queste cinque il passo è lo stesso delle altre: ASUS non ne pubblica le misure.
-            let storto = |dx: f32, dy: f32| -(dx * x + dy * y) / 17.;
+            let storto = |dx: f32, dy: f32| -(dx * x + dy * y) / passo;
             let s = match c.direzione {
                 0 => traverso,
-                2 => y / 6.,
-                3 => -y / 6.,
+                2 => y / (passo * 6. / 17.),
+                3 => -y / (passo * 6. / 17.),
                 4 => storto(-1., -1.),
                 5 => storto(1., -1.),
                 6 => storto(-1., 1.),
                 7 => storto(1., 1.),
-                8 => -(x - LARGA / 2.).abs() / 17.,
+                8 => -(x - LARGA / 2.).abs() / passo,
                 _ => -traverso,
             } + ciclo(5.9, 0.).1;
-            // Coi colori propri un giro li attraversa tutti alla stessa distanza e torna al primo senza stacchi.
-            // Con un colore solo l'onda va da quello al buio, altrimenti non si muoverebbe nulla.
-            let fermate = n_colori.max(2);
-            let g = s.rem_euclid(1.) * fermate as f32;
-            let ferma = |i: usize| if n_colori == 1 && i % 2 == 1 { Colore::hex(0) } else { di(i % fermate) };
-            (if c.casuale { arcobaleno(-s) } else { mescola(ferma(g as usize), ferma(g as usize + 1), dolce(g.fract())) }, 1.)
+            (sfuma(&fermate(c), -s), 1.)
         }
         // Onda: dal tasto premuto parte un anello che corre veloce e rallenta appena, come nell'acqua. Il fronte è netto ma
         // non a scatti, dietro lascia una scia morbida, e allargandosi perde forza. I colori scelti si susseguono strada
@@ -168,7 +185,8 @@ pub fn colore(c: &Cornice, x: f32, y: f32, m: f32, t: impl Into<f64>, tocchi: &[
                 let raggio = 26. * eta / (1. + 0.35 * eta);
                 let d = (p.0 - x).hypot((p.1 - y) * 1.05);
                 let dietro = raggio - d;
-                let profilo = if dietro < 0. { (-(dietro / 0.95).powi(2)).exp() } else { (-(dietro / 1.9).powi(2)).exp() };
+                let largo = [0.5, 0.75, 1.][usize::from(c.spessore.min(2))];
+                let profilo = if dietro < 0. { (-(dietro / (0.95 * largo)).powi(2)).exp() } else { (-(dietro / (1.9 * largo)).powi(2)).exp() };
                 let f = profilo * (1. - dolce((raggio - 5.) / 14.)) * dolce(eta / 0.03 + 0.4);
                 if f < 0.004 {
                     continue;
@@ -312,7 +330,7 @@ fn posto_aura(d: &crate::aura_protocol::AuraDevice, i: usize) -> (f32, f32, f32)
 /// Tocchi finti per le anteprime degli effetti che rispondono ai tasti: cadono su tasti veri, e tanto più di rado
 /// quanto più l'effetto è lento, così ognuno fa in tempo a finire.
 pub fn tocchi_finti(t: impl Into<f64>, velocita: u8) -> Vec<Tocco> {
-    let ogni = 2.4 / f64::from(corsa(velocita));
+    let ogni = 2.4 / f64::from(corsa(3, velocita));
     let t = t.into();
     let p = crate::luci::tasti();
     (0..3u32).map(|k| {
@@ -328,7 +346,7 @@ mod prove {
     use super::*;
     /// Le prove ragionano coi tempi misurati sulle riprese; la velocità scelta li allunga.
     fn colore(c: &Cornice, x: f32, y: f32, m: f32, t: impl Into<f64>, tocchi: &[Tocco]) -> (Colore, f32) {
-        let k = corsa(c.velocita);
+        let k = corsa(c.effetto, c.velocita);
         let tocchi: Vec<Tocco> = tocchi.iter().map(|p| (p.0, p.1, p.2 / k, p.3)).collect();
         super::colore(c, x, y, m, t.into() / f64::from(k), &tocchi)
     }
@@ -374,7 +392,7 @@ mod prove {
         for velocita in [0, 40, 100] {
             let c = Cornice { velocita, ..c(5) };
             let v = |x: f32, tocchi: &[Tocco]| super::colore(&c, x, 2.5, 0.5, 1., tocchi).1;
-            let k = corsa(velocita);
+            let k = corsa(5, velocita);
             for i in 1..100 {
                 let eta = i as f32 * 0.01 / k;
                 let sola = v(14., &[(4.5, 2.5, eta, 0)]);
@@ -452,7 +470,7 @@ mod prove {
     fn indicare_accende_solo_quei_tasti() {
         use crate::keyboard::Frame;
         for (effetto, luce) in [("static", 60), ("static", 0), ("wave", 100), ("reactive", 100)] {
-            let q = Frame { color: "#FF0000".into(), brightness: luce, effect: effetto.into(), color2: None, color3: None, more: vec![], random: false, speed: 2, pace: None, direction: "right".into() };
+            let q = Frame { color: "#FF0000".into(), brightness: luce, effect: effetto.into(), color2: None, color3: None, more: vec![], random: false, speed: 2, pace: None, direction: "right".into(), width: None, pattern: None };
             let v = indica(&q, 3., &[4, 30], 1.);
             assert_eq!(v.len(), 69);
             for (i, l) in v.iter().enumerate() {
@@ -466,7 +484,7 @@ mod prove {
     fn reattivo_usa_tutti_i_colori_scelti() {
         use crate::keyboard::Frame;
         let scelti = ["#FF0000", "#00FF00", "#0000FF", "#FFFF00"];
-        let q = Frame { color: scelti[0].into(), brightness: 100, effect: "reactive".into(), color2: Some(scelti[1].into()), color3: None, more: scelti[2..].iter().map(|c| c.to_string()).collect(), random: false, speed: 2, pace: None, direction: "right".into() };
+        let q = Frame { color: scelti[0].into(), brightness: 100, effect: "reactive".into(), color2: Some(scelti[1].into()), color3: None, more: scelti[2..].iter().map(|c| c.to_string()).collect(), random: false, speed: 2, pace: None, direction: "right".into(), width: None, pattern: None };
         assert!(q.wants_touches() && Frame { effect: "ripple".into(), ..q.clone() }.wants_touches() && !Frame { effect: "wave".into(), ..q.clone() }.wants_touches());
         let tasti = [3usize, 20, 40, 60, 10];
         let tocchi: Vec<Tocco> = tasti.iter().enumerate().map(|(n, &i)| { let (x, y, _) = crate::tastiera_vista::centro_tasto(i); (x, y, 0.02, n as u32) }).collect();
@@ -479,7 +497,7 @@ mod prove {
     #[test]
     fn la_tastiera_riceve_gli_stessi_colori_dell_anteprima() {
         use crate::keyboard::Frame;
-        let q = |effect: &str, random| Frame { color: "#FF0000".into(), brightness: 100, effect: effect.into(), color2: Some("#0000FF".into()), color3: None, more: vec![], random, speed: 2, pace: None, direction: "right".into() };
+        let q = |effect: &str, random| Frame { color: "#FF0000".into(), brightness: 100, effect: effect.into(), color2: Some("#0000FF".into()), color3: None, more: vec![], random, speed: 2, pace: None, direction: "right".into(), width: None, pattern: None };
         // Solo il colore fisso, che non si muove, resta alla tastiera.
         assert!(dipingi(&q("static", false), 3., &[]).is_empty() && !dipingi(&q("ripple", false), 3., &[]).is_empty());
         assert!(dipingi(&Frame { brightness: 0, ..q("wave", true) }, 3., &[]).is_empty());
@@ -510,7 +528,7 @@ mod prove {
     fn l_arcobaleno_ha_i_colori_di_armoury() {
         use crate::falchion::{RAINBOW, led};
         for (i, c) in RAINBOW.iter().enumerate() {
-            let v = led([0, 1, 2].map(|k| (arcobaleno((i + 1) as f32 / 7.).0[k] * 255.).round() as u8));
+            let v = led([0, 1, 2].map(|k| (arcobaleno(0.14 + 0.86 * i as f32 / 6.).0[k] * 255.).round() as u8));
             assert!((0..3).all(|k| v[k].abs_diff(c[k]) <= 2), "{i}: {v:?} {c:?}");
         }
         // Il giro si chiude senza salti.
@@ -538,7 +556,7 @@ mod prove {
     fn aura_riceve_un_colore_per_ogni_luce_di_ogni_dispositivo() {
         use crate::aura_protocol::AuraDevice;
         use crate::keyboard::Frame;
-        let q = |effect: &str, brightness| Frame { color: "#FF0000".into(), brightness, effect: effect.into(), color2: None, color3: None, more: vec![], random: true, speed: 2, pace: None, direction: "right".into() };
+        let q = |effect: &str, brightness| Frame { color: "#FF0000".into(), brightness, effect: effect.into(), color2: None, color3: None, more: vec![], random: true, speed: 2, pace: None, direction: "right".into(), width: None, pattern: None };
         // Una tastiera con due soli tasti noti, una RAM a striscia e un dispositivo che non sa la sua misura.
         let d = [
             AuraDevice { name: "M602".into(), kind: 0x80000, width: 15, height: 6, lights: 90, keys: vec![(0x01, 0, 0), (0xD2, 14, 0)] },
@@ -611,24 +629,45 @@ mod prove {
             }
         }
     }
+    /// Le tre velocità di Armoury Crate stanno fra loro come i ritardi che la tastiera riceve, e fuori si va oltre.
     #[test]
-    fn le_tre_velocita_sono_calme() {
-        // Un giro intero dell'arcobaleno alle tre velocità della tastiera: circa mezzo minuto, tredici secondi, sei e mezzo.
-        let giri: Vec<f32> = [0, 2, 4].map(|i: usize| 5.9 / corsa(crate::tastiera_vista::PASSI[i])).to_vec();
-        assert!(giri[0] > 25. && (12. ..15.).contains(&giri[1]) && (6. ..8.).contains(&giri[2]), "{giri:?}");
-        assert!((0..100).all(|v| (1.02..1.03).contains(&(corsa(v + 1) / corsa(v)))), "ogni tratto del cursore vale uguale");
+    fn le_velocita_sono_quelle_di_armoury() {
+        let [lenta, normale, veloce] = crate::falchion::PACES;
+        let giri = [lenta, normale, veloce].map(|v| 5.9 / corsa(4, v));
+        assert!((giri[0] - 5.9 * 85. / 62.).abs() < 0.01 && giri[1] == 5.9 && (giri[2] - 5.9 * 35. / 62.).abs() < 0.01, "{giri:?}");
+        for e in 1..10 {
+            assert!((0..100).all(|v| corsa(e, v + 1) >= corsa(e, v)) && corsa(e, 0) < corsa(e, lenta) && corsa(e, 100) > corsa(e, veloce), "{e}");
+        }
+    }
+    /// Ogni sfumatura pronta ha ai suoi posti i suoi colori, e lo spessore cambia quante fasce si vedono insieme.
+    #[test]
+    fn sfumature_e_spessore_si_vedono() {
+        for n in 0..8u8 {
+            let f = crate::falchion::pattern(n);
+            for (posto, v) in &f {
+                let q = crate::falchion::led(sfuma(&f, 0.14 + 0.0086 * posto).0[..3].iter().map(|x| (x * 255.).round() as u8).collect::<Vec<_>>().try_into().unwrap());
+                assert!((0..3).all(|k| q[k].abs_diff(v[k]) <= 4), "{n} {posto}: {q:?} {v:?}");
+            }
+        }
+        // Lungo una fila il rosso pieno torna tanto più spesso quanto più le fasce sono strette.
+        let giri = |spessore: u8| {
+            let c = Cornice { spessore, direzione: 1, ..c(4) };
+            let v: Vec<bool> = (0..160).map(|i| { let q = colore(&c, i as f32 * 0.1, 0.5, 0.5, 1., &[]).0; q.0[1] > 0.95 && q.0[0] < 0.2 }).collect();
+            v.windows(2).filter(|w| !w[0] && w[1]).count()
+        };
+        assert!(giri(0) > giri(2), "{} {}", giri(0), giri(2));
     }
     /// Cambiando velocità gli effetti continuano da dove sono, anche dopo giorni che Aero è aperta.
     #[test]
     fn cambiare_velocita_non_fa_saltare_niente() {
-        let mut r = (0f64, 0f64, corsa(40));
+        let mut r = (0f64, 0f64, corsa(4, 40));
         let fase = |r: (f64, f64, f32), t: f64| r.1 + (t - r.0) * f64::from(r.2);
         let mut t = 400_000.;
         for v in [41u8, 90, 3, 100, 0, 55] {
             let prima = fase(r, t);
-            r = segue(r, t, corsa(v));
+            r = segue(r, t, corsa(4, v));
             assert!((fase(r, t) - prima).abs() < 1e-6);
-            assert!((fase(r, t + 1.) - prima - f64::from(corsa(v))).abs() < 1e-4);
+            assert!((fase(r, t + 1.) - prima - f64::from(corsa(4, v))).abs() < 1e-4);
             t += 7.3;
         }
     }
@@ -636,11 +675,12 @@ mod prove {
     #[test]
     fn l_onda_scorre_liscia_e_si_spegne() {
         let c = Cornice { effetto: 5, luce: 100, colori: vec![0x3080ff, 0xff40a0], casuale: false, velocita: 40, ..Default::default() };
-        let accesi = |eta: f32| -> Vec<f32> { crate::luci::tasti().iter().map(|k| colore(&c, k.x + k.l / 2., k.y + 0.5, 0.5, 1., &[(2., 2.5, eta * corsa(c.velocita), 0)]).1).collect() };
+        let accesi = |eta: f32| -> Vec<f32> { crate::luci::tasti().iter().map(|k| colore(&c, k.x + k.l / 2., k.y + 0.5, 0.5, 1., &[(2., 2.5, eta * corsa(c.effetto, c.velocita), 0)]).1).collect() };
         // La prima luce è immediata apposta: il dito deve sentire la risposta. Da lì in poi scorre.
         let mut prima = accesi(0.1);
-        for i in 7..300 {
-            let ora = accesi(i as f32 / 60.);
+        // Alla velocità vera della tastiera, a centoventi immagini al secondo.
+        for i in 13..600 {
+            let ora = accesi(i as f32 / 120.);
             let peggio = prima.iter().zip(&ora).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
             assert!(peggio < 0.3, "scatto di {peggio} all'immagine {i}");
             prima = ora;

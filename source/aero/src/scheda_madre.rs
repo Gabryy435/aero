@@ -176,8 +176,7 @@ impl App {
             if sotto > 0. {
                 let lc = ui.larghezza_pulsante(t("vDettagli"));
                 if ui.pulsante(id("dettagli ventole"), rett((r.cx() - lc / 2.).round(), m.basso() - 24. - 40., lc, 40.), t("vDettagli"), Peso::Secondario, false) {
-                    let s = self.scheda.as_ref().map_or(String::new(), |s| format!("{}, {}", s.nome, s.bios));
-                    self.effetti.push(Effetto::Copia(format!("Aero {}\n{s}\n{dettagli}", env!("CARGO_PKG_VERSION"))));
+                    self.copia_dettagli(dettagli);
                 }
             }
             return;
@@ -316,12 +315,22 @@ impl App {
             None if f.tipo == 0 && f.nostra => (t("vProtetto"), tema.secondario),
             None => (t("ventoleGiri"), tema.secondario),
         };
-        let p = ui.t.impagina(frase, Stile::Secondario, Some(r.l), 2);
+        // Se la scheda ha rifiutato, le sue risposte si possono copiare da qui.
+        let dettagli = if v.errore.is_some() && v.in_corso.is_none() { v.dettagli.trim() } else { "" };
+        let lc = if dettagli.is_empty() { 0. } else { ui.larghezza_pulsante(t("vDettagli")) };
+        if lc > 0. && ui.pulsante(id("dettagli ventole"), rett(r.destra() - lc, r.basso() - 32., lc, 36.), t("vDettagli"), Peso::Secondario, false) {
+            self.copia_dettagli(dettagli);
+        }
+        let p = ui.t.impagina(frase, Stile::Secondario, Some(r.l - if lc > 0. { lc + 16. } else { 0. }), 2);
         ui.t.disegna(&p, r.x, r.basso() - p.a, colore);
-        ui.nodo(id("nota ventole"), rett(r.x, r.basso() - p.a, r.l, p.a), Ruolo::Stato, frase, Extra::default());
+        ui.nodo(id("nota ventole"), rett(r.x, r.basso() - p.a, p.l.min(r.l), p.a), Ruolo::Stato, frase, Extra::default());
         ui.s.nodi.last_mut().unwrap().tagliato = p.tagliato;
     }
 
+    fn copia_dettagli(&mut self, dettagli: &str) {
+        let s = self.scheda.as_ref().map_or(String::new(), |s| format!("{}, {}", s.nome, s.bios));
+        self.effetti.push(Effetto::Copia(format!("Aero {}\n{s}\n{dettagli}", env!("CARGO_PKG_VERSION"))));
+    }
     fn metti_curva(&mut self, tipo: u8, c: Curva) {
         // A schermo è già dove l'ha lasciata la mano; se la scheda dice altro vale ciò che dice lei.
         if let Some(f) = self.ventole.ventole.iter_mut().find(|f| f.tipo == tipo) {

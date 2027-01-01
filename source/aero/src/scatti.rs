@@ -1297,6 +1297,41 @@ mod prove {
         esegui(Path::new("target/solo"), Some(&quali));
     }
 
+    /// 6 e 7 insieme: ballano, uno su e l'altro giù, poi tutto torna identico. Uno solo, o con le animazioni ridotte, niente.
+    #[test]
+    fn sei_e_sette_ballano() {
+        let (sei, sette) = (0x07, 0x08);
+        for foto in [false, true] {
+            let mut b = Banco::nuovo(1240., 780., 1.);
+            b.app.luci.tastiera = Some(super::tastiera_di_prova());
+            (b.app.sezione, b.app.scheda_t) = (Sezione::Tastiera, 1);
+            b.app.pref.real_images = foto;
+            if foto && std::env::var("AERO_SOLO").is_err() { continue }
+            b.app.adotta_luci();
+            b.posa();
+            let prima = b.t.pixel().unwrap();
+            b.app.tasto_fisico(sei, true, b.s.ora);
+            assert_eq!(b.app.sei_sette.1, -1e9, "uno solo non basta");
+            b.app.tasto_fisico(sette, true, b.s.ora);
+            b.app.tasto_fisico(sei, false, b.s.ora);
+            b.app.tasto_fisico(sette, false, b.s.ora);
+            let (da, a) = b.app.sei_sette;
+            assert!(a > da);
+            b.s.ora = da + 775.;
+            b.app.tocchi.clear();
+            b.evento(Evento::Nessuno);
+            assert!(b.app.anima_pagina && b.t.pixel().unwrap() != prima);
+            if std::env::var("AERO_SOLO").is_ok() { b.t.salva_png(Path::new(&format!("target/solo/67-{foto}.png"))).unwrap(); }
+            b.s.ora = a + 1.;
+            b.posa();
+            assert!(!b.app.anima_pagina && b.t.pixel().unwrap() == prima, "tutto come prima");
+            b.app.sei_sette = (b.s.ora, b.s.ora + 3000.);
+            b.s.riduci = true;
+            b.evento(Evento::Nessuno);
+            assert!(!b.app.anima_pagina);
+        }
+    }
+
     /// Il profilo si cambia dall'alto anche coi nomi lunghi portati da Armoury Crate: si accorciano, non fanno sparire il comando.
     #[test]
     fn i_nomi_dei_profili_stanno_in_alto() {
@@ -4002,6 +4037,12 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
             b.app.ventole = crate::ventole::Quadro { aperta, ventole: if aperta { vec![v(0, "MANUAL", true), v(1, "STANDARD", false), v(2, "MANUAL", true)] } else { vec![] }, ..Default::default() };
         });
     }
+    con("scheda-madre-rifiuta", &|b| {
+        b.app.sezione = Sezione::Scheda;
+        b.app.scheda = Some(crate::scheda_madre::Scheda { nome: "TUF GAMING B650-PLUS WIFI".into(), bios: "BIOS 3602 · 2025-11-13".into() });
+        let v = |tipo| crate::ventole::Ventola { tipo, profilo: "STANDARD".into(), curva: None, nostra: false };
+        b.app.ventole = crate::ventole::Quadro { aperta: true, ventole: (0..4).map(v).collect(), errore: Some("vModo".into()), dettagli: "0: Err".into(), ..Default::default() };
+    });
     con("scheda-madre-muta", &|b| {
         b.app.sezione = Sezione::Scheda;
         b.app.scheda = Some(crate::scheda_madre::Scheda { nome: "TUF GAMING B650-PLUS".into(), bios: "BIOS 3057 · 2024-10-29".into() });
@@ -4186,6 +4227,17 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
         b.app.adotta_luci();
         (b.app.quadro_luci.effetto, b.app.quadro_luci.casuale, b.app.quadro_luci.luce) = (9, true, 100);
     });
+    for (n, effetto, casuale, disegno, spessore) in [("tastiera-sfumature", 4, true, 4, 2u8), ("tastiera-onda-colori", 4, false, 0, 0), ("tastiera-increspatura", 5, true, 0, 1)] {
+        con(n, &|b| {
+            b.app.luci.tastiera = Some(tastiera_di_prova());
+            b.app.sezione = Sezione::Tastiera;
+            b.app.adotta_luci();
+            let q = &mut b.app.quadro_luci;
+            (q.effetto, q.casuale, q.disegno, q.spessore, q.luce) = (effetto, casuale, disegno, spessore, 100);
+            // Resta la scelta fatta qui: la pagina non deve riprendere quella letta dalla tastiera.
+            q.toccata = true;
+        });
+    }
     con("tastiera-tasti", &|b| {
         b.app.luci.tastiera = Some(tastiera_di_prova());
         (b.app.sezione, b.app.scheda_t) = (Sezione::Tastiera, 1);

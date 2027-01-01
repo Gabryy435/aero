@@ -15,6 +15,10 @@ use crate::ui::*;
 use serde_json::Value;
 
 pub const COLORI: [u32; 8] = [0xff3e57, 0xff9c42, 0xffdf65, 0x50e6a2, 0x48cfff, 0x3f6bff, 0xf691cf, 0xffffff];
+/// Quanto sono larghe le fasce, dalla più stretta.
+pub const SPESSORI: [&str; 3] = ["fasceStrette", "fasceMedie", "fasceLarghe"];
+/// I codici fisici del 6 e del 7.
+const SEI_SETTE: [u16; 2] = [0x07, 0x08];
 pub const SCHEDE_T: [&str; 3] = ["illuminazione", "tasti", "auraNome"];
 
 /// Freccia e nome di ogni direzione, nell'ordine di `keyboard::DIRECTIONS`.
@@ -33,12 +37,16 @@ pub struct Cornice {
     /// Quanto corre, da 0 a 100: vedi `effetti_tastiera::corsa`.
     pub velocita: u8,
     pub direzione: usize,
+    /// Quanto sono larghe le fasce di Arcobaleno e Onda, da 0 a 2.
+    pub spessore: u8,
+    /// Quale sfumatura pronta usa l'arcobaleno: 0 tutti i colori, poi le sette di Armoury Crate.
+    pub disegno: u8,
     pub ultima_luce: u8,
     pub toccata: bool,
 }
 impl Default for Cornice {
     fn default() -> Self {
-        Self { colori: vec![COLORI[4], COLORI[6]], fondo: 0, luce: 60, effetto: 0, casuale: false, velocita: PASSI[2], direzione: 1, ultima_luce: 60, toccata: false }
+        Self { colori: vec![COLORI[4], COLORI[6]], fondo: 0, luce: 60, effetto: 0, casuale: false, velocita: PASSI[2], direzione: 1, spessore: 2, disegno: 0, ultima_luce: 60, toccata: false }
     }
 }
 impl Cornice {
@@ -50,7 +58,7 @@ impl Cornice {
             colori: elenco(effetto, [Some(&q.color), q.color2.as_ref()].into_iter().flatten().chain(&q.more).map(|c| hex(c)).collect()),
             fondo: q.color3.as_deref().map_or(0, hex), luce: q.brightness.min(100),
             effetto, casuale: q.random, velocita: q.pace.map_or(PASSI[usize::from(q.speed.min(4))], |p| p.min(100)),
-            direzione: DIRECTIONS.iter().position(|d| *d == q.direction).unwrap_or(1), ultima_luce: q.brightness.clamp(1, 100), toccata: false,
+            direzione: DIRECTIONS.iter().position(|d| *d == q.direction).unwrap_or(1), spessore: q.width.unwrap_or(2).min(2), disegno: q.pattern.filter(|p| *p <= 7).unwrap_or(0), ultima_luce: q.brightness.clamp(1, 100), toccata: false,
         }
     }
     pub fn quadro(&self) -> Frame {
@@ -61,6 +69,7 @@ impl Cornice {
             color: v[0].clone(), brightness: self.luce, effect: EFFECTS[self.effetto].into(), color2: v.get(1).cloned(), color3: ha_fondo(self.effetto).then(|| h(self.fondo)),
             more: v.get(2..).unwrap_or_default().to_vec(),
             random: self.casuale && usa(self.effetto).1, speed: scatto(self.velocita), pace: Some(self.velocita), direction: DIRECTIONS[self.direzione].into(),
+            width: matches!(self.effetto, 4 | 5).then_some(self.spessore), pattern: Some(self.disegno).filter(|d| self.effetto == 4 && self.casuale && *d > 0),
         }
     }
     /// I colori scelti che l'effetto usa davvero; nessuno se li decide la tastiera.
@@ -118,6 +127,7 @@ fn leggi(v: &Value) -> Option<Cornice> {
         colori: elenco(effetto, [hex("color")?].into_iter().chain(hex("color2")).chain(altri).collect()), fondo: hex("color3").unwrap_or(0), luce,
         effetto, casuale: v["random"] == true,
         velocita: v["pace"].as_u64().map_or_else(|| PASSI[v["speed"].as_u64().unwrap_or(2).min(4) as usize], |p| p.min(100) as u8), direzione: DIRECTIONS.iter().position(|d| Some(*d) == v["direction"].as_str()).unwrap_or(1),
+        spessore: v["width"].as_u64().map_or(2, |w| w.min(2) as u8), disegno: v["pattern"].as_u64().filter(|p| *p <= 7).unwrap_or(0) as u8,
         ultima_luce: if luce > 0 { luce } else { 60 }, toccata: false,
     })
 }
@@ -509,6 +519,52 @@ impl App {
         }
     }
 
+    fn tendina_spessore(&mut self, ui: &mut Ui, r: Rett, spenta: bool) {
+        let ora = self.quadro_luci.spessore;
+        let aperta = matches!(self.menu, Some((Menu::Spessore, _)));
+        if ui.tendina(id("spessore"), r, t(SPESSORI[usize::from(ora)]), t("spessore"), aperta, spenta) {
+            self.apri_menu(ui, Menu::Spessore, r, Some(idn("spessore m", ora.into())));
+        }
+    }
+
+    /// Le sfumature pronte dell'arcobaleno, disegnate coi loro colori: tutti, poi le sette di Armoury Crate.
+    fn sfumature(&mut self, ui: &mut Ui, r: Rett, spenta: bool) {
+        let tema = ui.tema;
+        let velo = if spenta { 0.45 } else { 1. };
+        let l = ((r.l - 7. * 8.) / 8.).min(56.);
+        for n in 0..8u8 {
+            let k = idn("sfumatura", n.into());
+            let z = rett(r.x + f32::from(n) * (l + 8.), r.cy() - 14., l, 28.);
+            let nome = if n == 0 { t("tuttiColori").to_string() } else { format!("{} {n}", t("sfumatura")) };
+            let qui = self.quadro_luci.disegno == n;
+            // Si tocca un po' più in alto e in basso di dove si vede.
+            let e = ui.tocca(k, rett(z.x, z.y - 4., z.l, 36.), Ruolo::Radio, &nome, Extra { scelto: Some(qui), spento: spenta, ..Default::default() });
+            let su = ui.anima(k ^ 1, f32::from(qui), 160.);
+            let f = crate::falchion::pattern(n);
+            let dentro = z.stringi(4. * su);
+            ui.t.dentro(dentro, dentro.a / 2.);
+            let passi = 28;
+            for i in 0..passi {
+                // Dalla prima fermata all'ultima, senza il tratto che le ricongiunge.
+                let p = 0.14 + 0.86 * (i as f32 + 0.5) / passi as f32;
+                ui.t.riempi(rett(dentro.x + dentro.l * i as f32 / passi as f32, dentro.y, dentro.l / passi as f32 + 1., dentro.a), 0., crate::effetti_tastiera::sfuma(&f, p).alfa(velo));
+            }
+            ui.t.fine_velo();
+            if su > 0. {
+                ui.t.bordo(z, z.a / 2., 2., tema.accento.alfa(su * velo));
+            }
+            ui.anello(k, z, z.a / 2.);
+            let mosso = ui.frecce_griglia(k, n.into(), 8, 8);
+            if let Some(j) = mosso {
+                ui.s.fuoco = Some(idn("sfumatura", j));
+            }
+            if let Some(j) = mosso.or((e.clic && !qui).then_some(n.into())) {
+                self.quadro_luci.disegno = j as u8;
+                self.manda_luci(false);
+            }
+        }
+    }
+
     /// Solo ciò che l'effetto scelto sa usare: colori, luminosità, velocità, direzione.
     fn pannello_opzioni(&mut self, ui: &mut Ui, r: Rett, pronta: bool) {
         let tema = ui.tema;
@@ -520,7 +576,9 @@ impl App {
         // Con un colore solo il nome sta già accanto ai colori: una riga sola, se ci sta.
         let lato = 118f32;
         let unica = colori == 1 && !a_caso && q.l - lato - 12. - 138. >= 8. * 34.;
-        let righe = 2 - usize::from(unica) + usize::from(suoi) * (1 + usize::from(a_caso)) + usize::from(corre) + usize::from(!versi.is_empty());
+        // Le sfumature pronte stanno sotto l'interruttore; lo spessore accanto alla direzione, o da solo se non c'è.
+        let (pronte, fasce) = (c.effetto == 4 && c.casuale, matches!(c.effetto, 4 | 5));
+        let righe = 2 + usize::from(pronte) + usize::from(fasce && versi.is_empty()) - usize::from(unica) + usize::from(suoi) * (1 + usize::from(a_caso)) + usize::from(corre) + usize::from(!versi.is_empty());
         let passo = (q.a / righe as f32).min(58.);
         let mut y = q.y + (q.a - passo * righe as f32) / 2.;
         let spenta = !pronta || c.luce == 0;
@@ -548,6 +606,10 @@ impl App {
             ui.testo(q.x, y + passo - 26., t("keyboard.color"), Stile::Testo, tema.testo, Allinea::Inizio);
         }
         if !unica {
+            y += passo;
+        }
+        if pronte {
+            self.sfumature(ui, rett(q.x, y, q.l, passo), spenta);
             y += passo;
         }
         if suoi {
@@ -644,15 +706,34 @@ impl App {
             }
             y += passo;
         }
+        if fasce && versi.is_empty() {
+            let z = riga(ui, y, t("spessore"));
+            let voci = SPESSORI.map(|s| t(s).to_string());
+            if ui.larghezza_segmenti(&voci, 32.) > z.l {
+                self.tendina_spessore(ui, rett(z.x, z.cy() - 18., z.l, 36.), spenta);
+            } else if let Some(i) = ui.segmenti(id("spessore"), rett(z.x, z.cy() - 19., z.l, 38.), &voci, Some(usize::from(c.spessore)), t("spessore"), spenta) {
+                self.quadro_luci.spessore = i as u8;
+                self.manda_luci(false);
+            }
+            y += passo;
+        }
         if !versi.is_empty() {
-            let z = riga(ui, y, t("direzione"));
+            // Due menu nella stessa riga: dove non c'è posto le loro parole bastano, senza il nome davanti.
+            let mut z = if fasce && q.l - lato - 12. < 330. { rett(q.x, y + passo / 2. - 16., q.l, 32.) } else { riga(ui, y, t("direzione")) };
+            if fasce {
+                let l = ((z.l - 10.) / 2.).round();
+                self.tendina_spessore(ui, rett(z.destra() - l, z.cy() - 18., l, 36.), spenta);
+                z.l = l;
+            }
             if versi.len() > 4 {
                 // Apple si ferma a cinque o sette voci in fila: oltre, un menu che dice anche i nomi.
                 let k = id("direzione");
                 let (freccia, nome) = VERSI[c.direzione];
                 let r = rett(z.x, z.cy() - 18., z.l, 36.);
                 let aperta = matches!(self.menu, Some((Menu::Direzione, _)));
-                if ui.tendina(k, r, &format!("{freccia}  {}", t(nome)), t("direzione"), aperta, spenta) {
+                // Se il nome non ci sta tutto parla la freccia.
+                let scritta = Some(format!("{freccia}  {}", t(nome))).filter(|s| ui.t.largo(s, Stile::Testo) <= r.l - 56.).unwrap_or_else(|| freccia.to_string());
+                if ui.tendina(k, r, &scritta, t("direzione"), aperta, spenta) {
                     self.apri_menu(ui, Menu::Direzione, r, Some(idn("direzione m", c.direzione)));
                 }
             } else {
@@ -994,7 +1075,8 @@ impl App {
             if tema.scuro { quanto(0.85) } else { (0..=8).map(|i| quanto(0.85 - 0.1 * i as f32)).find(|c| c.contrasto(sopra) >= 4.5).unwrap_or(tema.testo) }
         };
         // A riposo i tasti sono sempre uguali: si disegnano una volta sola, sopra la luce che cambia.
-        let fermi = giu.iter().all(|g| *g < 0.002);
+        let ballo = if viva { self.ballo(ui) } else { None };
+        let fermi = ballo.is_none() && giu.iter().all(|g| *g < 0.002);
         if fermi {
             ui.t.scorta(&[579., u], &tema, telaio, |g, o| {
                 for i in 0..n {
@@ -1002,9 +1084,11 @@ impl App {
                 }
             });
         }
-        for i in 0..=n {
+        // Chi balla passa sopra gli altri: si disegna per ultimo.
+        let quanto = |i: usize| ballo.and_then(|b| b.iter().find(|x| x.0 == i).map(|x| x.1 * u));
+        for i in (0..=n).filter(|i| quanto(*i).is_none()).chain(ballo.into_iter().flatten().map(|x| x.0)) {
             let giu = giu[i];
-            let r = sede(i);
+            let r = sede(i).sposta(0., quanto(i).unwrap_or(0.));
             let (v, f) = luci[i];
             let testo = if i == n { "↵" } else { pianta[i].testo };
             // La scritta è traslucida: prende la luce che ha sotto.
@@ -1032,6 +1116,9 @@ impl App {
             if !doppio.is_empty() {
                 scrivi(ui, doppio, cx, y + u * 0.34, u * 0.13, tema.secondario.verso(segno, 0.3));
             }
+        }
+        if ballo.is_some() {
+            self.anima_pagina = true;
         }
         // Anche nella Home si vede l'effetto vero che gira.
         if c.si_muove() && !ui.s.riduci && (!matches!(c.effetto, 3 | 5) || !tocchi.is_empty()) {
@@ -1111,6 +1198,22 @@ impl App {
                 ui.t.bordo(faccia, 0.1 * u, 1.5, tema.accento.alfa(giu.min(1.)));
             }
         }
+        if let Some(b) = if viva { self.ballo(ui) } else { None } {
+            // La sede resta vuota, col buio e la sua luce; il tasto è il pezzo di foto che le sta sopra, spostato.
+            let pezzo = |i: usize| sede(i).stringi(0.05 * u);
+            for (i, _) in b {
+                ui.t.riempi(pezzo(i), 0.1 * u, Colore::hex(0x0b0b0d));
+                ui.t.riempi(pezzo(i), 0.1 * u, luci[i].0.alfa(0.5 * luci[i].1));
+            }
+            for (i, dy) in b {
+                let (q, v) = (pezzo(i).sposta(0., dy * u), luci[i]);
+                ui.t.dentro(q, 0.12 * u);
+                ui.t.foto(f, alta, r.sposta(0., dy * u), 1.);
+                ui.t.luce_foto(f, alta, r.sposta(0., dy * u), false, |g| g.riempi(q, 0., v.0.alfa(v.1)));
+                ui.t.fine_velo();
+            }
+            self.anima_pagina = true;
+        }
         if c.si_muove() && !ui.s.riduci && (!matches!(c.effetto, 3 | 5) || !tocchi.is_empty()) {
             self.anima_pagina = true;
         }
@@ -1119,7 +1222,7 @@ impl App {
     /// I tasti premuti da poco, come li vuole chi disegna gli effetti.
     /// L'istante degli effetti: lo stesso che usa chi accende la tastiera vera, anche mentre la velocità cambia.
     fn tempo_luci(&self, ui: &Ui) -> f64 {
-        if ui.s.riduci { 1.3 } else { crate::effetti_tastiera::istante(self.quadro_luci.velocita, ui.s.ora / 1000., true) }
+        if ui.s.riduci { 1.3 } else { crate::effetti_tastiera::istante(self.quadro_luci.effetto, self.quadro_luci.velocita, ui.s.ora / 1000., true) }
     }
     fn tocchi_veri(&self, ora: f64) -> Vec<Tocco> {
         // Quando i tasti li accende Aero, schermo e tastiera guardano lo stesso elenco: stesso tasto, stesso colore.
@@ -1127,6 +1230,20 @@ impl App {
             return v.iter().map(|&(i, da, n)| { let (x, y, _) = centro_tasto(i); (x, y, (ora / 1000. - da).max(0.) as f32, n) }).collect();
         }
         self.tocchi.iter().map(|&(i, q, n)| { let (x, y, _) = centro_tasto(i); (x, y, ((ora - q) / 1000.) as f32, n) }).collect()
+    }
+
+    /// Il 6 e il 7 premuti insieme: uno sale mentre l'altro scende, come le mani. Quale tasto, e di quanto in altezze di tasto.
+    fn ballo(&self, ui: &Ui) -> Option<[(usize, f32); 2]> {
+        let (da, a) = self.sei_sette;
+        let ora = ui.s.ora;
+        if ui.s.riduci || ora < da || ora >= a {
+            return None;
+        }
+        // Parte e si posa piano: agli estremi i tasti sono proprio al loro posto.
+        let dolce = |x: f64| { let x = x.clamp(0., 1.); x * x * (3. - 2. * x) };
+        let y = (((ora - da) / 620.) * std::f64::consts::TAU).sin() * dolce((ora - da) / 180.) * dolce((a - ora) / 420.) * 0.32;
+        let [sei, sette] = SEI_SETTE.map(|c| tasti_tastiera().iter().position(|k| k.codice == c));
+        Some([(sei?, -y as f32), (sette?, y as f32)])
     }
 
     /// Dalla finestra: un tasto della tastiera è sceso o salito.
@@ -1137,6 +1254,10 @@ impl App {
             self.tasti_giu.retain(|x| *x != i);
         } else if !self.tasti_giu.contains(&i) {
             self.tasti_giu.push(i);
+            if SEI_SETTE.contains(&codice) && SEI_SETTE.iter().all(|c| self.tasti_giu.iter().any(|g| t.get(*g).is_some_and(|k| k.codice == *c))) {
+                // Ripremuti mentre ballano: continuano senza ricominciare da capo.
+                self.sei_sette = (if ora < self.sei_sette.1 { self.sei_sette.0 } else { ora }, ora + 3100.);
+            }
             self.tocchi.push((i, ora, self.conta_tocchi));
             self.conta_tocchi = self.conta_tocchi.wrapping_add(1);
             if self.tocchi.len() > crate::luci::MOLTI {

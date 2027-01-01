@@ -692,8 +692,15 @@
  "barraFn": "Barra touch solo con Fn",
  "barraFnNota": "Spenta, la barra cambia il volume da sola",
  "nvBarra": "La barra touch funziona|Scorrendo cambi il volume, in ogni profilo. Se preferisci che risponda solo tenendo premuto Fn c’è un interruttore nella pagina della tastiera, in Gioco",
- "nvNomi": "I nomi dei tuoi profili|I profili della tastiera si chiamano come in Armoury Crate, e i tocchi della barra fanno quello che avevi scelto lì",
  "vDettagli": "Copia i dettagli",
  "vCopiati": "Dettagli copiati: incollali a chi ti aiuta con Aero",
- "nvVentole": "Ventole sulle schede B650|Aero le cerca in un modo nuovo. Se una scheda ancora non le mostra, un pulsante copia ciò che ha risposto"
+ "nvVentole": "Ventole sulle schede B650|Aero scrive le curve come le vogliono le schede nuove. Se una le rifiuta, un pulsante copia ciò che ha risposto",
+ "spessore": "Spessore",
+ "fasceStrette": "Fasce strette",
+ "fasceMedie": "Fasce medie",
+ "fasceLarghe": "Fasce larghe",
+ "sfumatura": "Sfumatura",
+ "vModo": "Il profilo di prima è tornato, ma l'attacco è rimasto in PWM. Se la ventola resta al massimo, rimetti Auto nel BIOS",
+ "nvEffetti": "Effetti come in Armoury Crate|La tastiera fa girare i suoi, alle stesse velocità. Per l’arcobaleno ci sono anche le sette sfumature pronte e lo spessore delle fasce",
+ "tuttiColori": "Tutti i colori"
 }

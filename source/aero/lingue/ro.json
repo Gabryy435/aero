@@ -692,8 +692,15 @@
  "barraFn": "Bara tactilă doar cu Fn",
  "barraFnNota": "Oprit, bara schimbă singură volumul",
  "nvBarra": "Bara tactilă funcționează|Glisezi și schimbi volumul, în orice profil. Dacă vrei să răspundă doar cu Fn apăsat, ai un comutator în pagina tastaturii, la Joc",
- "nvNomi": "Numele profilurilor tale|Profilurile tastaturii se numesc ca în Armoury Crate, iar atingerea barei face ce ai ales acolo",
  "vDettagli": "Copiază detaliile",
  "vCopiati": "Detalii copiate: lipește-le celui care te ajută cu Aero",
- "nvVentole": "Ventilatoare pe plăcile B650|Aero le caută într-un mod nou. Dacă o placă tot nu le arată, un buton copiază răspunsul ei"
+ "nvVentole": "Ventilatoare pe plăcile B650|Aero scrie curbele așa cum le vor plăcile noi. Dacă una refuză, un buton copiază răspunsul ei",
+ "spessore": "Lățime",
+ "fasceStrette": "Benzi înguste",
+ "fasceMedie": "Benzi medii",
+ "fasceLarghe": "Benzi late",
+ "sfumatura": "Gradient",
+ "vModo": "Profilul anterior a revenit, dar conectorul a rămas în PWM. Dacă ventilatorul rămâne la maxim, pune din nou Auto în BIOS",
+ "nvEffetti": "Efecte ca în Armoury Crate|Tastatura le rulează pe ale ei, la aceleași viteze. Curcubeul are și cele șapte gradiente gata făcute și lățimea benzilor",
+ "tuttiColori": "Toate culorile"
 }

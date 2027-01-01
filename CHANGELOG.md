@@ -2,6 +2,23 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.8.0-beta
+
+**Changed**
+
+- Lighting effects of the Falchion Ace are now the keyboard's own, sent exactly as Armoury Crate sends them: same speeds, colors, directions and widths. Before, Aero redrew them key by key while it was open. It still does so only for more than two colors in Breathing, Reactive, Starry night, Current and Raindrops, which the keyboard cannot hold
+- Chosen colors of Rainbow and Ripple are spaced as in Armoury Crate
+- The Information page no longer shows the drawings of the connected devices
+
+**New**
+
+- Rainbow has the seven ready gradients of Armoury Crate, and Rainbow and Ripple have the width of the bands
+- Lighting brought over from Armoury Crate keeps its speed, width and all nine directions
+
+**Fixed**
+
+- Fans on AM5 boards such as the TUF B650: curves are written the way these boards accept them, with eight points where the board has them. If one is refused the previous profile comes back, and its answers can be copied
+
 ## 1.7.1-beta
 
 **Fixed**

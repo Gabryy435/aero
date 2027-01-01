@@ -22,21 +22,65 @@ const REMAP: [u8; 3] = [0, 0x51, 0x20];
 const TOUCH_BAR: [u8; 5] = [0xc1, 0xc2, 0xc3, 0xc4, 0xc5];
 /// In the order of the controller's own mode numbers.
 pub const EFFECTS: [&str; 10] = ["static", "breathing", "cycle", "reactive", "wave", "ripple", "starryNight", "quicksand", "current", "rainDrop"];
-/// Armoury Crate's default rainbow, evenly spaced. The keyboard gets it as seven stops from 14 to
-/// 100 percent: the packet ASUS's own software sends (kept in SignalRGB's Falchion plugin) has the
-/// same colors and positions as the presets inside Armoury Crate.
+/// Armoury Crate's default rainbow, evenly spaced.
 pub const RAINBOW: [[u8; 3]; 7] = [[245, 0, 255], [0, 6, 255], [0, 250, 255], [1, 255, 0], [255, 246, 0], [255, 120, 7], [255, 0, 13]];
-/// Pace of the five stored speeds against the normal one: Armoury offers slow, normal and fast.
-/// ASUS does not publish what they mean. Normal at 30 (the pace of filmed keyboards), slow at double
-/// and fast at half all felt too quick on the desk (31 December 2026): each now runs at less
-/// than half its old pace, so fast is about what normal used to be.
-/// Indexes 1 and 3 stay for choices stored by earlier versions.
-pub const SPEEDS: [u8; 5] = [136, 96, 67, 47, 33];
-/// The delay byte: larger is slower. The two ASUS packets known carry 72 for the rainbow and 25
-/// for the color cycle; 30 is the normal value open-source tools use for the other effects.
-fn delay(effect: &str, speed: u8) -> Option<u8> {
-    let normal = match effect { "wave" => 72, "cycle" => 25, _ => 30 };
-    SPEEDS.get(usize::from(speed)).map(|s| (u16::from(*s) * normal / 30).min(255) as u8)
+/// A stop of a gradient: where, in percent, and its color.
+pub type Stop = (f32, [u8; 3]);
+/// The seven gradients ready in Armoury Crate, with its own positions and colors.
+pub const PATTERNS: [&[Stop]; 7] = [
+    &[(0., [255, 0, 41]), (100., [255, 0, 41])],
+    &[(0., [0, 24, 240]), (100., [255, 0, 49])],
+    &[(0., [254, 190, 63]), (50., [254, 63, 125]), (100., [249, 29, 29])],
+    &[(0., [209, 254, 63]), (36., [0, 220, 255]), (67., [0, 220, 255]), (100., [209, 254, 63])],
+    &[(0., [241, 255, 0]), (25., [255, 0, 237]), (50., [241, 255, 0]), (75., [255, 0, 237]), (100., [241, 255, 0])],
+    &[(0., [255, 0, 145]), (20., [140, 0, 255]), (40., [75, 0, 217]), (60., [75, 0, 217]), (80., [140, 0, 255]), (100., [255, 0, 145])],
+    &[(0., [245, 0, 255]), (50., [1, 255, 0]), (100., [255, 0, 13])],
+];
+/// The gradient of a pattern: 1 to 7 are the ready ones, anything else is the full rainbow.
+pub fn pattern(n: u8) -> Vec<Stop> {
+    match PATTERNS.get(usize::from(n).wrapping_sub(1)) {
+        Some(v) => v.to_vec(),
+        None => evenly(&RAINBOW),
+    }
+}
+/// Colors at the same distance from the first to the last, as Armoury Crate places the ones it adds.
+pub fn evenly(colors: &[[u8; 3]]) -> Vec<Stop> {
+    let last = (colors.len().max(2) - 1) as f32;
+    colors.iter().enumerate().map(|(i, c)| (100. * i as f32 / last, *c)).collect()
+}
+/// The delay byte of each effect at Armoury Crate's fast, normal and slow: the table in ASUS's own program for this keyboard.
+/// A static color has none.
+fn delays(effect: &str) -> Option<[f32; 3]> {
+    Some(match effect {
+        "breathing" => [15., 30., 42.],
+        "cycle" => [18., 31., 62.],
+        "wave" => [35., 62., 85.],
+        "ripple" => [80., 100., 120.],
+        "reactive" => [8., 15., 22.],
+        "starryNight" => [10., 15., 25.],
+        "quicksand" => [12., 15., 20.],
+        "current" => [7., 10., 12.],
+        "rainDrop" => [14., 20., 27.],
+        _ => return None,
+    })
+}
+/// Where Armoury Crate's slow, normal and fast are on Aero's scale from 0 to 100. Beyond them it goes on slower and faster.
+pub const PACES: [u8; 3] = [15, 40, 65];
+/// The delay for a pace: larger is slower.
+fn delay(effect: &str, pace: u8) -> Option<f32> {
+    let [fast, normal, slow] = delays(effect)?;
+    let p = f32::from(pace.min(100));
+    let between = |a: f32, b: f32, t: f32| a * (b / a).powf(t);
+    Some(match p {
+        p if p < 15. => between(slow, slow * 2.5, (15. - p) / 15.),
+        p if p < 40. => between(slow, normal, (p - 15.) / 25.),
+        p if p < 65. => between(normal, fast, (p - 40.) / 25.),
+        p => between(fast, fast * 0.5, (p - 65.) / 35.),
+    }.clamp(1., 254.))
+}
+/// How many times faster than normal an effect runs at this pace.
+pub fn rate(effect: &str, pace: u8) -> f32 {
+    delay(effect, 40).zip(delay(effect, pace)).map_or(1., |(n, d)| n / d)
 }
 static ACTIVE_PROFILE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -273,15 +317,18 @@ fn lighting_report(f: &Frame) -> Result<Report, String> {
     let first = led(rgb(&f.color)?);
     let second = f.color2.as_deref().map(rgb).transpose()?.map(led);
     let third = f.color3.as_deref().map(rgb).transpose()?.map(led);
-    if f.brightness > 100 {
+    if f.brightness > 100 || f.speed > 4 {
         return Err("invalidValues".into());
     }
     let mut frame = [0; REPORT_SIZE];
     frame[..3].copy_from_slice(&LIGHTING);
+    // The layout ASUS's own program uses: mode, delay, brightness, colors, direction, width; 255 where there is nothing to say.
+    let pace = f.pace.unwrap_or(crate::tastiera_vista::PASSI[usize::from(f.speed.min(4))]);
+    frame[5] = delay(&f.effect, pace).map_or(0xff, |d| d.round() as u8);
+    (frame[8], frame[9]) = (0xff, 0xff);
     // At zero brightness select black/static even when the previous effect was cycling.
-    frame[5] = delay(&f.effect, f.speed).ok_or("invalidValues")?;
-    frame[9] = 2; // per-key capable controller
     if f.brightness == 0 {
+        frame[5] = 0xff;
         return Ok(frame);
     }
     frame[3] = mode as u8;
@@ -292,34 +339,30 @@ fn lighting_report(f: &Frame) -> Result<Report, String> {
         colors.push(led(rgb(c)?));
     }
     match f.effect.as_str() {
-        "static" | "cycle" => frame[10..13].copy_from_slice(&first),
+        "static" => frame[10..13].copy_from_slice(&first),
+        // It picks its own colors.
+        "cycle" => {}
         "wave" | "ripple" => {
             if f.effect == "wave" {
                 // Armoury's own codes, clockwise from the right; 8 runs from the middle to both sides.
                 frame[8] = match f.direction.as_str() { "downRight" => 1, "down" => 2, "downLeft" => 3, "left" => 4, "upLeft" => 5, "up" => 6, "upRight" => 7, "both" => 8, _ => 0 };
             }
-            if f.random && f.effect == "wave" {
-                frame[10] = RAINBOW.len() as u8;
-                for (i, c) in RAINBOW.iter().enumerate() {
-                    // Armoury squeezes 0..100 into 14..100 and rounds up.
-                    frame[11 + 4 * i] = (14 * 6 + 86 * i).div_ceil(6) as u8;
-                    frame[12 + 4 * i..15 + 4 * i].copy_from_slice(c);
-                }
-            } else if f.random {
-                frame[7] = 1;
+            frame[9] = f.width.unwrap_or(2).min(2);
+            let stops = if f.effect == "wave" && f.random {
+                pattern(f.pattern.unwrap_or(0))
             } else {
-                // A list of stops: position in percent, then its color. The last repeats the first.
-                // A wave of one color would stand still: it runs from that color to dark instead.
-                let mut stops = colors.clone();
-                if stops.len() == 1 {
-                    stops.push(if f.effect == "wave" { [0; 3] } else { first });
+                frame[7] = u8::from(f.random);
+                // One color would stand still: a wave runs from it to dark instead.
+                if colors.len() == 1 {
+                    colors.push(if f.effect == "wave" { [0; 3] } else { first });
                 }
-                stops.push(first);
-                frame[10] = stops.len() as u8;
-                for (i, c) in stops.iter().enumerate() {
-                    frame[11 + 4 * i] = (100 * (i + 1) / stops.len()) as u8;
-                    frame[12 + 4 * i..15 + 4 * i].copy_from_slice(c);
-                }
+                evenly(&colors)
+            };
+            frame[10] = stops.len() as u8;
+            for (i, (place, color)) in stops.iter().enumerate() {
+                // Armoury squeezes 0..100 into 14..100 and rounds up: the first stretch joins the last color to the first.
+                frame[11 + 4 * i] = (14. + 0.86 * place - 0.001).ceil() as u8;
+                frame[12 + 4 * i..15 + 4 * i].copy_from_slice(color);
             }
         }
         "quicksand" => {
@@ -681,13 +724,13 @@ mod tests {
     }
 
     fn frame(color: &str, brightness: u8, effect: &str) -> Frame {
-        Frame { color: color.into(), brightness, effect: effect.into(), color2: None, color3: None, more: vec![], random: false, speed: 2, pace: None, direction: "right".into() }
+        Frame { color: color.into(), brightness, effect: effect.into(), color2: None, color3: None, more: vec![], random: false, speed: 2, pace: None, direction: "right".into(), width: None, pattern: None }
     }
 
     #[test]
     fn only_valid_lighting_commands_and_off() {
         let red = lighting_report(&frame("#c3001F", 95, "breathing")).unwrap();
-        assert_eq!(&red[..13], &[0, 0x51, 0x2c, 1, 0, 67, 95, 0, 0, 2, 195, 0, 10]);
+        assert_eq!(&red[..13], &[0, 0x51, 0x2c, 1, 0, 30, 95, 0, 255, 255, 195, 0, 10]);
         let off = lighting_report(&frame("#ffffff", 0, "cycle")).unwrap();
         assert_eq!((off[3], off[6], &off[10..13]), (0, 0, &[0u8, 0, 0][..]));
         assert!(lighting_report(&frame("#000000", 101, "static")).is_err());
@@ -713,24 +756,32 @@ mod tests {
         // Mode numbers follow the controller's order.
         for (i, e) in EFFECTS.iter().enumerate() {
             let r = lighting_report(&two(e)).unwrap();
-            let fast = match *e { "wave" => 79, "cycle" => 27, _ => 33 };
-            assert_eq!((r[3] as usize, r[5], r[6], r[9]), (i, fast, 50, 2), "{e}");
+            let wide = if matches!(*e, "wave" | "ripple") { 2 } else { 255 };
+            assert_eq!((r[3] as usize, r[6], r[9], r[5] == 255), (i, 50, wide, i == 0), "{e}");
+            // Armoury's slow, normal and fast are its own numbers, byte for byte.
+            let at = |pace: u8| f32::from(lighting_report(&Frame { pace: Some(pace), ..two(e) }).unwrap()[5]);
+            if let Some([fast, normal, slow]) = delays(e) {
+                assert_eq!(PACES.map(at), [slow, normal, fast], "{e}");
+            }
         }
         // Two colors, three where the effect has a background.
-        assert_eq!(&lighting_report(&two("reactive")).unwrap()[7..19], &[&[16, 0, 2][..], &la, &lb, &[0, 0, 0]].concat()[..]);
-        assert_eq!(&lighting_report(&two("rainDrop")).unwrap()[7..19], &[&[16, 0, 2][..], &la, &lb, &lc].concat()[..]);
-        // Six colors fill the seven stops the packet has room for, one color fades to dark.
+        assert_eq!(&lighting_report(&two("reactive")).unwrap()[7..19], &[&[16, 255, 255][..], &la, &lb, &[0, 0, 0]].concat()[..]);
+        assert_eq!(&lighting_report(&two("rainDrop")).unwrap()[7..19], &[&[16, 255, 255][..], &la, &lb, &lc].concat()[..]);
+        // Chosen colors go from the first stop to the last; one color fades to dark.
         let more = vec!["#00FF00".to_string(), "#0000FF".into(), "#FFFF00".into(), "#00FFFF".into()];
         let six = lighting_report(&Frame { more: more.clone(), ..two("wave") }).unwrap();
-        assert_eq!((six[10], &six[11..15], six[35], &six[36..39]), (7, &[&[14][..], &la].concat()[..], 100, &la[..]));
-        assert_eq!(&lighting_report(&frame("#3080F0", 50, "wave")).unwrap()[10..23], &[&[3, 33][..], &la, &[66, 0, 0, 0, 100], &la].concat()[..]);
+        assert_eq!((six[10], &six[11..15], six[31], &six[32..35]), (6, &[&[14][..], &la].concat()[..], 100, &[0, 255, 255][..]));
+        assert_eq!(&lighting_report(&frame("#3080F0", 50, "wave")).unwrap()[10..23], &[&[2, 14][..], &la, &[100, 0, 0, 0, 0, 0, 0, 0]].concat()[..]);
         assert_eq!(&lighting_report(&Frame { more, ..two("quicksand") }).unwrap()[10..28], &[&la[..], &lb, &[0, 255, 0], &[0, 0, 255], &[255, 255, 0], &[0, 255, 255]].concat()[..]);
-        // Rainbow is byte for byte the packet of ASUS's software, but for the slower pace; chosen colors travel as a closed list of stops.
+        // Rainbow is byte for byte the packet of ASUS's software, at its normal speed for this keyboard.
         let asus = lighting_report(&Frame { random: true, color2: None, ..frame("#000000", 100, "wave") }).unwrap();
-        assert_eq!(&asus[..39], b"\x00\x51\x2C\x04\x00\xA0\x64\x00\x00\x02\x07\x0E\xF5\x00\xFF\x1D\x00\x06\xFF\x2B\x00\xFA\xFF\x39\x01\xFF\x00\x48\xFF\xF6\x00\x56\xFF\x78\x07\x64\xFF\x00\x0D");
+        assert_eq!(&asus[..39], b"\x00\x51\x2C\x04\x00\x3E\x64\x00\x00\x02\x07\x0E\xF5\x00\xFF\x1D\x00\x06\xFF\x2B\x00\xFA\xFF\x39\x01\xFF\x00\x48\xFF\xF6\x00\x56\xFF\x78\x07\x64\xFF\x00\x0D");
         let rainbow = lighting_report(&Frame { random: true, direction: "left".into(), ..two("wave") }).unwrap();
         assert_eq!(&rainbow[7..11], &[0, 4, 2, 7]);
-        assert_eq!(&lighting_report(&two("wave")).unwrap()[7..23], &[&[0, 0, 2, 3, 33][..], &la, &[66], &lb, &[100], &la].concat()[..]);
+        assert_eq!(&lighting_report(&two("wave")).unwrap()[7..23], &[&[0, 0, 2, 2, 14][..], &la, &[100], &lb, &[0, 0, 0, 0]].concat()[..]);
+        // A ready gradient travels with its own places; the width is the one chosen.
+        let ready = lighting_report(&Frame { random: true, pattern: Some(4), width: Some(0), ..frame("#000000", 100, "wave") }).unwrap();
+        assert_eq!((&ready[9..12], ready[15], ready[19], ready[23], &ready[24..27]), (&[0, 4, 14][..], 45, 72, 100, &[209, 254, 63][..]));
         let sand = lighting_report(&Frame { direction: "up".into(), ..two("quicksand") }).unwrap();
         assert_eq!((sand[8], &sand[10..16], &sand[25..28]), (6, &[la, lb].concat()[..], &lb[..]));
     }
@@ -853,21 +904,41 @@ mod tests {
         println!("given back: {:?} -> {:?}", saved.effect, apply(&ids[0], &saved));
     }
 
-    /// Volatile writes only. Leaves the user's chosen test look: #A879FF static 60%.
+    /// Every effect, width and ready gradient as Armoury Crate sends them, then the lighting Aero saved for the profile in use
+    /// goes back. Volatile commands only: nothing is stored in the keyboard.
     #[test]
     #[ignore = "WRITES to the connected ROG Falchion Ace"]
     fn live_write_and_read_back() {
         let ids = connected_ids().expect("Windows PnP inventory");
         assert_eq!(ids.len(), 1, "Connect exactly one Falchion Ace");
-        println!("before: {:?}", probe(&ids[0]));
-        for effect in EFFECTS {
-            let read = apply(&ids[0], &Frame { random: effect == "wave", ..frame("#A879FF", 60, effect) });
-            println!("{effect} -> ack, read back {read:?}");
-            assert_eq!(read, Ok(Some(effect)));
-            std::thread::sleep(Duration::from_millis(1200));
+        let file = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("AeroHub/falchion-lighting.json");
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        println!("before: {:?}, profile {:?}", probe(&ids[0]), profile());
+        let mine = profile().and_then(|p| serde_json::from_value::<Frame>(saved["profiles"][p.to_string()].clone()).ok());
+        let back = mine.unwrap_or_else(|| serde_json::from_value(saved["frame"].clone()).unwrap());
+        let mut all: Vec<Frame> = EFFECTS.iter().map(|e| Frame { random: *e == "wave", ..frame("#A879FF", 60, e) }).collect();
+        all.extend((0..3).map(|w| Frame { random: true, width: Some(w), ..frame("#A879FF", 60, "wave") }));
+        all.extend((1..8).map(|p| Frame { random: true, pattern: Some(p), ..frame("#A879FF", 60, "wave") }));
+        let read: Vec<_> = all.iter().map(|f| {
+            let r = apply(&ids[0], f);
+            std::thread::sleep(Duration::from_millis(250));
+            (f.effect.clone(), r)
+        }).collect();
+        println!("back to {}: {:?}", back.effect, apply(&ids[0], &back));
+        for (e, r) in read {
+            println!("{e} {r:?}");
+            assert_eq!(r.map(|r| r.map(String::from)), Ok(Some(e)));
         }
-        assert_eq!(apply(&ids[0], &frame("#A879FF", 60, "static")), Ok(Some("static")));
-        assert_eq!(probe(&ids[0]), Ok(Some("static")));
+    }
+
+    /// Gives back what the keyboard itself holds for the profile in use, dropping every volatile lighting.
+    #[test]
+    #[ignore = "WRITES to the connected ROG Falchion Ace"]
+    fn live_reload_profile() {
+        let id = connected_ids().unwrap().remove(0);
+        println!("{:?} {:?}", probe(&id), profile());
+        let p = profile().unwrap();
+        println!("{:?} {:?} {:?}", set_profile(&id, p), probe(&id), profile());
     }
 
     /// The nine directions of ASUS's rainbow, then the lighting saved on this PC goes back.

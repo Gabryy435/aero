@@ -493,26 +493,6 @@ impl App {
         let lm = ui.t.testo("aero", b.x + 28., b.y + 16., Stile::Eroe, tema.testo, Allinea::Inizio);
         ui.t.testo(".", b.x + 28. + lm, b.y + 16., Stile::Eroe, tema.accento, Allinea::Inizio);
         ui.paragrafo(rett(b.x + 28., b.y + 84., l1 - 56., 0.), t("infoTesto"), Stile::Testo, tema.secondario, 4, Allinea::Inizio);
-        // I dispositivi collegati, disegnati: occupano la metà che le righe corte lasciano libera.
-        let largo_note = che.iter().flat_map(|&i| &sezioni[i].1).map(|r| ui.t.largo(&r.0, Stile::Secondario)).fold(0., f32::max);
-        let dove = rett(b.x + 28. + largo_note + 40., b.y + 24. + capo, l1 - 56. - largo_note - 40., alte(&che));
-        if dove.l >= 220. && dove.a >= 200. {
-            let dove = rett(dove.destra() - dove.l.min(300.), dove.y, dove.l.min(300.), dove.a);
-            let mouse = self.mouse().map(|m| m.modello);
-            let tastiera = self.luci.tastiera.is_some();
-            let ak = if tastiera { dove.l / 3. } else { 0. };
-            let am = if mouse.is_some() { (dove.a - ak - if tastiera { 28. } else { 0. }).min(170.) } else { 0. };
-            let mut y = dove.basso() - ak - am - if tastiera && mouse.is_some() { 28. } else { 0. };
-            if let Some(modello) = mouse {
-                self.figura_mouse(ui, modello, dove.cx(), y, am / 125., [0.; 5], 1.);
-                y += am + 28.;
-            }
-            if tastiera {
-                self.adotta_luci();
-                let (x, y, u) = Self::posto_tastiera(rett(dove.x, y, dove.l, ak));
-                self.tastiera_viva(ui, x, y, u, false);
-            }
-        }
         let mut fine = b.basso();
         let mut blocchi = vec![(rett(b.x + 28., b.y + 24. + capo, l1 - 56., 0.), che)];
         if !come.is_empty() {

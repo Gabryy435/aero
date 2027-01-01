@@ -344,7 +344,7 @@ mod tests {
             present(),
             "device or preference changed, skipping USB restore"
         );
-        let restored = falchion::apply(id, &crate::keyboard::Frame { color: color.into(), brightness, effect: "static".into(), color2: None, color3: None, more: vec![], random: false, speed: 2, pace: None, direction: "right".into() });
+        let restored = falchion::apply(id, &crate::keyboard::Frame { color: color.into(), brightness, effect: "static".into(), color2: None, color3: None, more: vec![], random: false, speed: 2, pace: None, direction: "right".into(), width: None, pattern: None });
         println!("USB {color} at {brightness}%: {restored:?}");
         assert_eq!(restored.unwrap(), Some("static"));
         assert!(result.unwrap() > 0);

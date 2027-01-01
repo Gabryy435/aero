@@ -692,8 +692,15 @@
  "barraFn": "Barre tactile seulement avec Fn",
  "barraFnNota": "Désactivé, la barre règle le volume toute seule",
  "nvBarra": "La barre tactile fonctionne|Glissez pour changer le volume, dans chaque profil. Pour qu’elle réponde seulement avec Fn, un interrupteur se trouve sur la page du clavier, dans Jeu",
- "nvNomi": "Les noms de vos profils|Les profils du clavier portent le même nom que dans Armoury Crate, et toucher la barre fait ce que vous aviez choisi là-bas",
  "vDettagli": "Copier les détails",
  "vCopiati": "Détails copiés : collez-les à la personne qui vous aide avec Aero",
- "nvVentole": "Ventilateurs sur les cartes B650|Aero les cherche d’une nouvelle façon. Si une carte ne les montre toujours pas, un bouton copie sa réponse"
+ "nvVentole": "Ventilateurs sur les cartes B650|Aero écrit les courbes comme les veulent les cartes récentes. Si l’une refuse, un bouton copie sa réponse",
+ "spessore": "Largeur",
+ "fasceStrette": "Bandes étroites",
+ "fasceMedie": "Bandes moyennes",
+ "fasceLarghe": "Bandes larges",
+ "sfumatura": "Dégradé",
+ "vModo": "Le profil précédent est de retour, mais le connecteur est resté en PWM. Si le ventilateur reste au maximum, remettez Auto dans le BIOS",
+ "nvEffetti": "Des effets comme dans Armoury Crate|Le clavier joue les siens, aux mêmes vitesses. L’arc-en-ciel a aussi les sept dégradés prêts et la largeur des bandes",
+ "tuttiColori": "Toutes les couleurs"
 }

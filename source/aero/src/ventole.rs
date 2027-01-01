@@ -64,6 +64,25 @@ pub fn sicura(tipo: u8, c: &Curva) -> bool {
     TIPI.contains(&tipo) && t1 >= GRADI.0 && t1 < t2 && t2 < t3 && t3 <= GRADI.1 && d1 >= MINIMO && d1 <= d2 && d2 <= d3 && d3 <= 100 && (tipo != 0 || d3 == 100)
 }
 
+/// Gli stessi tre punti in tutti quelli che la scheda vuole: tre, oppure otto. In mezzo si segue la linea.
+fn larga(c: &Curva, quanti: usize) -> Vec<u8> {
+    if quanti != OTTO {
+        return c.to_vec();
+    }
+    let fra = |a: usize, k: f32| [0, 1].map(|j| (f32::from(c[a + j]) + (f32::from(c[a + 2 + j]) - f32::from(c[a + j])) * k).round() as u8);
+    [(0, 0.), (0, 1. / 3.), (0, 2. / 3.), (2, 0.), (2, 0.25), (2, 0.5), (2, 0.75), (2, 1.)].into_iter().flat_map(|(a, k)| fra(a, k)).collect()
+}
+/// Quanti numeri ha una curva da otto punti.
+const OTTO: usize = 16;
+/// I tre punti di una curva letta dalla scheda.
+fn stretta(v: &[u8]) -> Option<Curva> {
+    match v.len() {
+        6 => v.try_into().ok(),
+        OTTO => Some([v[0], v[1], v[6], v[7], v[14], v[15]]),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Regola {
     pub modo: String,
@@ -77,7 +96,8 @@ pub struct Regola {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ComEra {
     regola: Regola,
-    curva: Option<Curva>,
+    /// Tutti i punti, tre o otto, come li dà la scheda.
+    curva: Option<Vec<u8>>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ventola {
@@ -108,8 +128,12 @@ struct Risposta {
 trait Scheda {
     fn regola(&mut self, tipo: u8) -> Result<Regola, String>;
     fn metti_regola(&mut self, tipo: u8, r: &Regola) -> Result<(), String>;
-    fn curva(&mut self, tipo: u8, modo: &str) -> Result<Curva, String>;
-    fn metti_curva(&mut self, tipo: u8, modo: &str, c: &Curva) -> Result<(), String>;
+    fn curva(&mut self, tipo: u8, modo: &str) -> Result<Vec<u8>, String>;
+    fn metti_curva(&mut self, tipo: u8, modo: &str, c: &[u8]) -> Result<(), String>;
+    /// Quanti numeri vuole una curva su questa scheda, se non se ne è letta una.
+    fn forma(&self) -> usize {
+        6
+    }
     fn ricordo(&self, tipo: u8) -> Option<ComEra>;
     fn ricorda(&mut self, tipo: u8, v: Option<&ComEra>) -> bool;
     /// Che cosa risponde davvero, per capire una scheda mai vista. Legge soltanto.
@@ -121,18 +145,27 @@ trait Scheda {
 fn leggi(s: &mut impl Scheda) -> Vec<Ventola> {
     TIPI.into_iter().filter_map(|tipo| {
         let r = s.regola(tipo).ok().filter(|r| !r.modo.is_empty())?;
-        let nostra = r.profilo == MANUALE && s.ricordo(tipo).is_some();
-        Some(Ventola { tipo, curva: s.curva(tipo, &r.modo).ok(), profilo: r.profilo, nostra })
+        let nostra = manuale(&r) && s.ricordo(tipo).is_some();
+        Some(Ventola { tipo, curva: s.curva(tipo, &r.modo).ok().and_then(|c| stretta(&c)), profilo: r.profilo, nostra })
     }).collect()
 }
 
+fn manuale(r: &Regola) -> bool {
+    r.profilo.eq_ignore_ascii_case(MANUALE)
+}
+
+/// Rimette com'era. Alcune schede leggono AUTO ma non lo lasciano riscrivere: il profilo torna, l'attacco resta in PWM, e si dice.
 fn riscrivi(s: &mut impl Scheda, tipo: u8, c: &ComEra) -> Result<(), String> {
     if let Some(curva) = &c.curva {
         // La curva si può scrivere solo col profilo manuale: prima lei, poi il profilo di prima.
         let _ = s.metti_curva(tipo, &c.regola.modo, curva);
     }
     s.metti_regola(tipo, &c.regola)?;
-    if s.regola(tipo)? == c.regola { Ok(()) } else { Err("vErrore".into()) }
+    let ora = s.regola(tipo)?;
+    if !ora.profilo.eq_ignore_ascii_case(&c.regola.profilo) {
+        return Err("vErrore".into());
+    }
+    if ora.modo == c.regola.modo { Ok(()) } else { Err("vModo".into()) }
 }
 
 /// Dice se la scheda ha preso proprio quella curva, o se l'ha corretta lei.
@@ -143,37 +176,41 @@ fn metti(s: &mut impl Scheda, tipo: u8, c: &Curva) -> Result<bool, String> {
     let regola = s.regola(tipo)?;
     let ora = ComEra { curva: s.curva(tipo, &regola.modo).ok(), regola };
     // Se il profilo manuale non è nostro, com'è adesso è "com'era": il ricordo vecchio non vale più.
-    let nostra = ora.regola.profilo == MANUALE && s.ricordo(tipo).is_some();
+    let nostra = manuale(&ora.regola) && s.ricordo(tipo).is_some();
     if !nostra && !s.ricorda(tipo, Some(&ora)) {
         return Err("vErrore".into());
     }
-    let modo = ora.regola.modo.clone();
     let esito = (|| {
-        let nuova = Regola { profilo: MANUALE.into(), ..ora.regola.clone() };
         if !nostra {
-            s.metti_regola(tipo, &nuova)?;
+            s.metti_regola(tipo, &Regola { profilo: MANUALE.into(), ..ora.regola.clone() })?;
         }
-        s.metti_curva(tipo, &modo, c)?;
+        // Il modo può essere cambiato col profilo: vale quello che la scheda dice adesso.
+        let modo = s.regola(tipo)?.modo;
+        let voluta = larga(c, ora.curva.as_ref().map_or(s.forma(), Vec::len));
+        s.metti_curva(tipo, &modo, &voluta)?;
         // Non basta che dica di sì: si rilegge. Alcune schede alzano da sole ciò che per loro è troppo basso: va bene, e si dice.
         let presa = s.curva(tipo, &modo)?;
-        let corretta = presa != *c;
-        if s.regola(tipo)? == nuova && (!corretta || (sicura(tipo, &presa) && Some(presa) != ora.curva)) { Ok(!corretta) } else { Err("vErrore".to_string()) }
+        let corretta = presa != voluta;
+        let buona = !corretta || (stretta(&presa).is_some_and(|p| sicura(tipo, &p)) && Some(&presa) != ora.curva.as_ref());
+        if manuale(&s.regola(tipo)?) && buona { Ok(!corretta) } else { Err("vErrore".to_string()) }
     })();
-    if let Err(e) = esito {
-        let tornata = riscrivi(s, tipo, &ora).is_ok();
-        if tornata && !nostra {
+    if esito.is_err() {
+        let tornata = riscrivi(s, tipo, &ora);
+        if !nostra && tornata.as_ref().err().is_none_or(|e| e == "vModo") {
             s.ricorda(tipo, None);
         }
-        return Err(if tornata { "vErrore".into() } else { e });
+        return Err(match tornata { Ok(()) => "vErrore".into(), Err(e) => e });
     }
     esito
 }
 
 fn rimetti(s: &mut impl Scheda, tipo: u8) -> Result<(), String> {
     let Some(c) = s.ricordo(tipo) else { return Ok(()) };
-    riscrivi(s, tipo, &c)?;
-    s.ricorda(tipo, None);
-    Ok(())
+    let esito = riscrivi(s, tipo, &c);
+    if esito.as_ref().err().is_none_or(|e| e == "vModo") {
+        s.ricorda(tipo, None);
+    }
+    esito
 }
 
 fn esegui(s: &mut impl Scheda, l: &Lavoro) -> Risposta {
@@ -184,8 +221,9 @@ fn esegui(s: &mut impl Scheda, l: &Lavoro) -> Risposta {
         Lavoro::Rimetti(_) => Err("valori".into()),
     };
     let ventole = leggi(s);
-    let errore = esito.err().map(|e| if ["vErrore", "vCorretta", "valori"].contains(&e.as_str()) { e } else { "vNonRisponde".into() });
-    let dettagli = if ventole.is_empty() { s.racconta() } else { String::new() };
+    let errore = esito.err().map(|e| if ["vErrore", "vCorretta", "vModo", "valori"].contains(&e.as_str()) { e } else { "vNonRisponde".into() });
+    let strano = ventole.is_empty() || matches!(errore.as_deref(), Some("vErrore" | "vModo" | "vNonRisponde"));
+    let dettagli = if strano { s.racconta() } else { String::new() };
     Risposta { errore: errore.or(ventole.is_empty().then(|| "vNessuna".into())), ventole, dettagli }
 }
 
@@ -199,6 +237,10 @@ struct Asus {
     con_sorgente: bool,
     /// L'ultima lettura: due uguali di fila danno la risposta vecchia.
     ultima: Option<(&'static str, u8)>,
+    /// La scheda ha le curve da otto punti, e si usano quelle.
+    otto: bool,
+    /// Ciò che si è chiesto di cambiare e com'è andata, per i dettagli da copiare.
+    diario: Vec<String>,
 }
 impl Asus {
     fn apri() -> Result<Self, String> {
@@ -208,7 +250,8 @@ impl Asus {
         let mut posti = c.trovati.clone();
         posti.extend(crate::hid::instances("ACPI", r"ACPI\PNP0C14").unwrap_or_default().iter().map(|d| porta(d)).filter(|p| !c.trovati.contains(p)));
         let primo = c.in_uso();
-        let mut s = Self { c, con_sorgente, ultima: None };
+        let otto = c.parametri("SetManualFanCurvePro").is_ok_and(|p| !p.is_empty()) && c.parametri("GetManualFanCurvePro").is_ok_and(|p| !p.is_empty());
+        let mut s = Self { c, con_sorgente, ultima: None, otto, diario: vec![] };
         let risponde = posti.iter().any(|p| {
             s.c.usa(p);
             s.ultima = None;
@@ -231,6 +274,17 @@ impl Asus {
         }
         self.ultima = Some((metodo, tipo));
         bene(self.c.chiama(metodo, &parti(tipo))?)
+    }
+    /// Cambia qualcosa, e se lo scrive. Anche qui la stessa richiesta due volte di fila riavrebbe la risposta vecchia.
+    fn cambia(&mut self, metodo: &'static str, parti: &[(&str, Valore)]) -> Result<(), String> {
+        let _ = self.c.chiama("GetFanPolicy", &[("FanType", Valore::Numero(4))]);
+        self.ultima = None;
+        let risposta = self.c.chiama(metodo, parti);
+        if self.diario.len() > 60 {
+            self.diario.remove(0);
+        }
+        self.diario.push(format!("{metodo} {} -> {risposta:?}", parti.iter().map(|(n, v)| format!("{n}={v:?}")).collect::<Vec<_>>().join(" ")));
+        bene(risposta?).map(|_| ())
     }
 }
 /// Il sensore può mancare: sulle schede AM5 la ventola del processore lo lascia vuoto, e non per questo non c'è.
@@ -258,52 +312,77 @@ fn testo(v: &Valori, n: &str) -> Result<String, String> {
     if let Some(Valore::Testo(x)) = v.get(n) { Ok(x.trim().to_string()) } else { Err(n.into()) }
 }
 const PUNTI: [&str; 6] = ["LowTemp", "LowDuty", "MidTemp", "MidDuty", "HighTemp", "HighDuty"];
+/// I nomi dei parametri di una curva, per quanti numeri ha.
+fn punti(quanti: usize) -> Vec<String> {
+    if quanti == OTTO { (1..=8).flat_map(|i| [format!("Point{i}Temp"), format!("Point{i}Duty")]).collect() } else { PUNTI.map(String::from).into() }
+}
+/// In quanti modi provare a scrivere una regola, dal più probabile. Le schede AM5 dicono AUTO e lasciano vuoto il sensore, ma
+/// vogliono sentirsi dire PWM e CPU; il nome del profilo c'è chi lo vuole tutto maiuscolo e chi no. In PWM una ventola a tre
+/// fili va al massimo, mai più piano.
+fn varianti(r: &Regola) -> Vec<Regola> {
+    let sorgente = r.sorgente.clone().map(|s| if s.is_empty() { "CPU".into() } else { s });
+    let normale = |p: &str| p.split(' ').map(|w| w.chars().enumerate().map(|(i, c)| if i == 0 { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }).collect::<String>()).collect::<Vec<_>>().join(" ");
+    let mut v = vec![];
+    for modo in if r.modo == "AUTO" { vec!["PWM", "AUTO"] } else { vec![r.modo.as_str()] } {
+        for profilo in [r.profilo.clone(), normale(&r.profilo)] {
+            let una = Regola { modo: modo.into(), profilo, sorgente: sorgente.clone(), allarme: r.allarme };
+            if !v.contains(&una) {
+                v.push(una);
+            }
+        }
+    }
+    // Chi rimette com'era comincia da com'era.
+    if r.modo == "AUTO" && !manuale(r) {
+        v.rotate_right(2);
+        v.insert(0, r.clone());
+    }
+    v
+}
 
 impl Scheda for Asus {
     fn regola(&mut self, tipo: u8) -> Result<Regola, String> {
         regola_da(&self.chiedi("GetFanPolicy", tipo, &[])?, self.con_sorgente)
     }
     fn metti_regola(&mut self, tipo: u8, r: &Regola) -> Result<(), String> {
-        let p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo(r.modo.clone())), ("LowLimit", Valore::Numero(r.allarme)), ("Profile", Valore::Testo(r.profilo.clone()))];
-        // Il sensore lasciato vuoto si riscrive vuoto; se la scheda non lo vuole così, è quello del processore.
-        let prove = match r.sorgente.as_deref() { None => vec![None], Some("") => vec![Some(""), Some("CPU")], s => vec![s] };
         let mut esito = Err(String::new());
-        for s in prove {
-            let mut p = p.clone();
-            p.extend(s.map(|s| ("Source", Valore::Testo(s.into()))));
-            esito = self.c.chiama("SetFanPolicy", &p).and_then(bene).map(|_| ());
+        for r in varianti(r) {
+            let mut p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo(r.modo)), ("LowLimit", Valore::Numero(r.allarme)), ("Profile", Valore::Testo(r.profilo))];
+            p.extend(r.sorgente.map(|s| ("Source", Valore::Testo(s))));
+            esito = self.cambia("SetFanPolicy", &p);
             if esito.is_ok() {
                 break;
             }
         }
         esito
     }
-    fn curva(&mut self, tipo: u8, modo: &str) -> Result<Curva, String> {
-        let mut v = Err(String::new());
-        for m in modi_curva(modo) {
-            v = self.chiedi("GetManualFanCurve", tipo, &[("Mode", Valore::Testo((*m).into()))]);
-            if v.is_ok() {
-                break;
+    fn curva(&mut self, tipo: u8, modo: &str) -> Result<Vec<u8>, String> {
+        let mut esito = Err(String::new());
+        for (metodo, quanti) in [("GetManualFanCurvePro", OTTO), ("GetManualFanCurve", 6)].into_iter().skip(usize::from(!self.otto)) {
+            for m in modi_curva(modo) {
+                esito = self.chiedi(metodo, tipo, &[("Mode", Valore::Testo((*m).into()))]).and_then(|v| punti(quanti).iter().map(|n| u8::try_from(numero(&v, n)?).map_err(|_| n.clone())).collect());
+                if esito.is_ok() {
+                    return esito;
+                }
             }
         }
-        let v = v?;
-        let mut c = [0; 6];
-        for (x, n) in c.iter_mut().zip(PUNTI) {
-            *x = u8::try_from(numero(&v, n)?).map_err(|_| n.to_string())?;
-        }
-        Ok(c)
+        esito
     }
-    fn metti_curva(&mut self, tipo: u8, modo: &str, c: &Curva) -> Result<(), String> {
+    fn metti_curva(&mut self, tipo: u8, modo: &str, c: &[u8]) -> Result<(), String> {
+        let metodo = if c.len() == OTTO { "SetManualFanCurvePro" } else { "SetManualFanCurve" };
+        let nomi = punti(c.len());
         let mut esito = Err(String::new());
         for m in modi_curva(modo) {
             let mut p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo((*m).into()))];
-            p.extend(PUNTI.iter().zip(c).map(|(n, v)| (*n, Valore::Numero((*v).into()))));
-            esito = self.c.chiama("SetManualFanCurve", &p).and_then(bene).map(|_| ());
+            p.extend(nomi.iter().zip(c).map(|(n, v)| (n.as_str(), Valore::Numero((*v).into()))));
+            esito = self.cambia(metodo, &p);
             if esito.is_ok() {
                 break;
             }
         }
         esito
+    }
+    fn forma(&self) -> usize {
+        if self.otto { OTTO } else { 6 }
     }
     fn ricordo(&self, tipo: u8) -> Option<ComEra> {
         serde_json::from_str(&crate::sistema::testo_di_registro(RICORDI, &tipo.to_string())?).ok()
@@ -313,7 +392,7 @@ impl Scheda for Asus {
         crate::sistema::scrivi_registro(RICORDI, &tipo.to_string(), t.as_deref())
     }
     fn racconta(&mut self) -> String {
-        let mut r: Vec<String> = ["GetFanPolicy", "SetFanPolicy", "GetManualFanCurve", "SetManualFanCurve"].map(|m| self.c.firma(m)).into();
+        let mut r: Vec<String> = ["GetFanPolicy", "SetFanPolicy", "GetManualFanCurve", "SetManualFanCurve", "GetManualFanCurvePro", "SetManualFanCurvePro"].map(|m| self.c.firma(m)).into();
         r.push(format!("trovati {:?} {}", self.c.trovati, self.c.nota));
         r.push(format!("porte {:?}", crate::hid::instances("ACPI", r"ACPI\PNP0C14").unwrap_or_default()));
         r.push(format!("in uso {}", self.c.in_uso()));
@@ -321,8 +400,11 @@ impl Scheda for Asus {
             r.push(format!("{t}: {:?}", self.c.chiama("GetFanPolicy", &[("FanType", Valore::Numero(t.into()))])));
         }
         for m in ["PWM", "DC", "AUTO"] {
-            r.push(format!("0 {m}: {:?}", self.c.chiama("GetManualFanCurve", &[("FanType", Valore::Numero(0)), ("Mode", Valore::Testo(m.into()))])));
+            for metodo in ["GetManualFanCurve", "GetManualFanCurvePro"].into_iter().take(1 + usize::from(self.otto)) {
+                r.push(format!("0 {m} {metodo}: {:?}", self.c.chiama(metodo, &[("FanType", Valore::Numero(0)), ("Mode", Valore::Testo(m.into()))])));
+            }
         }
+        r.append(&mut self.diario.clone());
         r.join("\n")
     }
 }
@@ -452,7 +534,7 @@ mod prove {
 
     #[derive(Clone)]
     struct Finta {
-        v: BTreeMap<u8, (Regola, Curva)>,
+        v: BTreeMap<u8, (Regola, Vec<u8>)>,
         ricordi: BTreeMap<u8, ComEra>,
         /// Dice di sì e non cambia nulla.
         bugiarda: bool,
@@ -463,7 +545,7 @@ mod prove {
     }
     fn finta() -> Finta {
         let r = |a: u32, p: &str| Regola { modo: "PWM".into(), allarme: a, profilo: p.into(), sorgente: None };
-        Finta { v: [(0, (r(600, "STANDARD"), [20, 20, 70, 70, 75, 100])), (1, (r(200, "SILENT"), [40, 60, 60, 70, 70, 100]))].into(), ricordi: BTreeMap::new(), bugiarda: false, alza: 0, senza_ricordi: false, scritture: 0 }
+        Finta { v: [(0, (r(600, "STANDARD"), vec![20, 20, 70, 70, 75, 100])), (1, (r(200, "SILENT"), vec![40, 60, 60, 70, 70, 100]))].into(), ricordi: BTreeMap::new(), bugiarda: false, alza: 0, senza_ricordi: false, scritture: 0 }
     }
     impl Scheda for Finta {
         fn regola(&mut self, t: u8) -> Result<Regola, String> { self.v.get(&t).map(|v| v.0.clone()).ok_or("manca".into()) }
@@ -473,12 +555,13 @@ mod prove {
             if !self.bugiarda { self.v.get_mut(&t).ok_or("manca")?.0 = r.clone(); }
             Ok(())
         }
-        fn curva(&mut self, t: u8, _: &str) -> Result<Curva, String> { self.v.get(&t).map(|v| v.1).ok_or("manca".into()) }
-        fn metti_curva(&mut self, t: u8, _: &str, c: &Curva) -> Result<(), String> {
+        fn curva(&mut self, t: u8, _: &str) -> Result<Vec<u8>, String> { self.v.get(&t).map(|v| v.1.clone()).ok_or("manca".into()) }
+        fn metti_curva(&mut self, t: u8, _: &str, c: &[u8]) -> Result<(), String> {
             self.scritture += 1;
             let v = self.v.get_mut(&t).ok_or("manca")?;
             if v.0.profilo != MANUALE { return Err("solo manuale".into()); }
-            if !self.bugiarda { v.1 = *c; for d in [1, 3, 5] { v.1[d] = v.1[d].max(self.alza); } }
+            if c.len() != v.1.len() { return Err("punti".into()); }
+            if !self.bugiarda { v.1 = c.to_vec(); for d in (1..c.len()).step_by(2) { v.1[d] = v.1[d].max(self.alza); } }
             Ok(())
         }
         fn ricordo(&self, t: u8) -> Option<ComEra> { self.ricordi.get(&t).cloned() }
@@ -547,6 +630,47 @@ mod prove {
         assert_eq!((esegui(&mut s, &Lavoro::Metti(4, curva_da(50))).errore.as_deref(), esegui(&mut s, &Lavoro::Rimetti(4)).errore.as_deref(), s.scritture), (Some("valori"), Some("valori"), 0));
         s.v.clear();
         assert_eq!(esegui(&mut s, &Lavoro::Apri).errore.as_deref(), Some("vNessuna"));
+    }
+    /// Una scheda AM5: otto punti, AUTO che si legge ma non si riscrive.
+    #[test]
+    fn otto_punti_e_il_modo_che_non_torna() {
+        for t in TIPI {
+            for v in (20..=100).step_by(5) {
+                let c = curva_da(v);
+                let o = larga(&c, OTTO);
+                assert!(o.len() == OTTO && stretta(&o) == Some(c) && o.chunks(2).zip(o.chunks(2).skip(1)).all(|(a, b)| a[0] < b[0] && a[1] <= b[1]), "{t} {o:?}");
+            }
+        }
+        struct Am5(Finta);
+        impl Scheda for Am5 {
+            fn regola(&mut self, t: u8) -> Result<Regola, String> { self.0.regola(t) }
+            fn metti_regola(&mut self, t: u8, r: &Regola) -> Result<(), String> { self.0.metti_regola(t, varianti(r).iter().find(|v| v.modo != "AUTO").unwrap()) }
+            fn curva(&mut self, t: u8, m: &str) -> Result<Vec<u8>, String> { self.0.curva(t, m) }
+            fn metti_curva(&mut self, t: u8, m: &str, c: &[u8]) -> Result<(), String> { self.0.metti_curva(t, m, c) }
+            fn ricordo(&self, t: u8) -> Option<ComEra> { self.0.ricordo(t) }
+            fn ricorda(&mut self, t: u8, v: Option<&ComEra>) -> bool { self.0.ricorda(t, v) }
+        }
+        let mut s = Am5(finta());
+        s.0.v.insert(0, (Regola { modo: "AUTO".into(), allarme: 200, profilo: "STANDARD".into(), sorgente: Some(String::new()) }, larga(&curva_da(30), OTTO)));
+        let r = esegui(&mut s, &Lavoro::Metti(0, curva_da(45)));
+        assert_eq!((r.errore, r.ventole[0].nostra, r.ventole[0].curva), (None, true, Some(curva_da(45))));
+        assert_eq!((s.0.v[&0].0.modo.as_str(), s.0.v[&0].0.sorgente.as_deref(), s.0.v[&0].1.len()), ("PWM", Some("CPU"), OTTO));
+        let r = esegui(&mut s, &Lavoro::Rimetti(0));
+        assert_eq!((r.errore.as_deref(), r.ventole[0].nostra, r.ventole[0].profilo.as_str()), (Some("vModo"), false, "STANDARD"));
+        assert!(s.0.ricordi.is_empty());
+    }
+    #[test]
+    fn si_scrive_come_vogliono_le_schede_nuove() {
+        let r = |modo: &str, profilo: &str, s: Option<&str>| Regola { modo: modo.into(), allarme: 200, profilo: profilo.into(), sorgente: s.map(String::from) };
+        let v = varianti(&r("AUTO", "MANUAL", Some("")));
+        assert_eq!((&v[0], &v[1]), (&r("PWM", "MANUAL", Some("CPU")), &r("PWM", "Manual", Some("CPU"))));
+        // Una scheda di prima si scrive esattamente com'è stata letta.
+        assert_eq!(varianti(&r("DC", "MANUAL", None))[0], r("DC", "MANUAL", None));
+        assert!(varianti(&r("DC", "MANUAL", None)).iter().all(|v| v.modo == "DC"), "mai un altro modo se la scheda ne dice uno");
+        // Per rimettere com'era si comincia da com'era, e solo dopo si ripiega.
+        let v = varianti(&r("AUTO", "FULL SPEED", Some("")));
+        assert_eq!((&v[0], &v[1].modo, v.last().unwrap().modo.as_str()), (&r("AUTO", "FULL SPEED", Some("")), &"AUTO".to_string(), "PWM"));
+        assert!(v.contains(&r("PWM", "Full Speed", Some("CPU"))));
     }
     #[test]
     fn una_scelta_fatta_nel_bios_diventa_il_nuovo_com_era() {
