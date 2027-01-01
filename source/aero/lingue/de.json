@@ -690,10 +690,5 @@
  "nvScheda": "Das Mainboard ist auf der Startseite|Jeder Lüfter hat seine Kurve: drei Punkte ziehen oder Grad und Prozent eingeben. Vorerst nur ASUS, und Windows fragt nach Erlaubnis",
  "nvFluida": "Flüssigere Animationen|Sie folgen deinem Bildschirm, bis zu 180 Bilder pro Sekunde. Vorher war bei 60 Schluss",
  "nvProfili": "Tastaturprofile mit Fn|Fn und A, S, D, F, G, H: das Licht des Profils ist sofort da, auch mit Aura Sync",
- "nvMouse": "Die Maus in ihrer echten Farbe|Aero fragt die Maus. Das gezeichnete Rad dreht mit deinem, und G305 und G502 sind realistisch gezeichnet",
- "nvBhop": "BHOP|Von 100 bis 1000 ms, auf der Seite Empfindlichkeit, wenn deine Maus es kann",
- "nvAutonomia": "Wie lange der Akku hält|Neben den Prozent stehen die restlichen Stunden, für die PRO X SUPERLIGHT 2",
- "nvChiusi": "G HUB und Armoury Crate wirklich geschlossen|In Einstellungen, Allgemein: auch nach einem Neustart, und derselbe Schalter macht es rückgängig",
- "nvVetro": "Liquid Glass|Unschärfe und Deckkraft sind jetzt über den ganzen Bereich sichtbar",
- "nvResto": "Behoben|Beim schnellen Stilwechsel bleibt nur der letzte, und die Eingabetaste ist erhaben wie die anderen"
+ "nvNovita": "Neuheiten, nur einmal|Nach jedem Update liest du hier, was sich geändert hat. Du findest es in Einstellungen, Allgemein"
 }

@@ -690,10 +690,5 @@
  "nvScheda": "La carte mère est sur l'accueil|Chaque ventilateur a sa courbe : faites glisser trois points ou tapez degrés et pourcentage. Cartes ASUS seulement, et Windows demande la permission",
  "nvFluida": "Animations plus fluides|Elles suivent votre écran, jusqu’à 180 images par seconde. Avant elles s’arrêtaient à 60",
  "nvProfili": "Profils du clavier avec Fn|Fn et A, S, D, F, G, H : l'éclairage du profil revient aussitôt, même avec Aura Sync",
- "nvMouse": "La souris dans sa vraie couleur|Aero la demande à la souris. La molette du dessin tourne avec la vôtre, et les G305 et G502 ont un dessin réaliste",
- "nvBhop": "BHOP|De 100 à 1000 ms, sur la page Sensibilité, si votre souris le permet",
- "nvAutonomia": "Autonomie de la batterie|À côté du pourcentage, les heures restantes, pour la PRO X SUPERLIGHT 2",
- "nvChiusi": "G HUB et Armoury Crate vraiment fermés|Dans Paramètres, Général : même après un redémarrage, et le même interrupteur les rétablit",
- "nvVetro": "Liquid Glass|Le flou et l’opacité se voient maintenant sur toute leur course",
- "nvResto": "Corrigé|En changeant vite de style, seul le dernier reste, et Entrée est en relief comme les autres touches"
+ "nvNovita": "Les nouveautés, une seule fois|Après chaque mise à jour, lisez ici ce qui a changé. À retrouver dans Paramètres, Général"
 }

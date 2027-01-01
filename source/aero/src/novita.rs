@@ -8,9 +8,9 @@ use crate::tema::{MARGINE, Stile};
 use crate::ui::*;
 
 /// La versione di cui parlano le note. Una prova la confronta con quella del programma: chi alza la versione le riscrive.
-pub const DI: &str = "1.3.0-beta";
+pub const DI: &str = "1.4.0-beta";
 /// Una voce per riga: nei testi il titolo e la spiegazione sono separati da una barra.
-const VOCI: [&str; 9] = ["nvScheda", "nvFluida", "nvProfili", "nvMouse", "nvBhop", "nvAutonomia", "nvChiusi", "nvVetro", "nvResto"];
+const VOCI: [&str; 4] = ["nvScheda", "nvFluida", "nvProfili", "nvNovita"];
 
 impl App {
     pub fn vista_novita(&mut self, ui: &mut Ui, l: f32, a: f32) {

@@ -690,10 +690,5 @@
  "nvScheda": "Placa de bază este în Home|Fiecare ventilator are curba lui: tragi trei puncte sau scrii grade și procente. Deocamdată doar plăci ASUS, iar Windows cere permisiunea",
  "nvFluida": "Animații mai fluide|Urmează ecranul tău, până la 180 de cadre pe secundă. Înainte se opreau la 60",
  "nvProfili": "Profilurile tastaturii cu Fn|Fn și A, S, D, F, G, H: lumina profilului revine imediat, și cu Aura Sync",
- "nvMouse": "Mouse-ul în culoarea lui reală|Aero întreabă mouse-ul. Rotița din desen se învârte cu a ta, iar G305 și G502 au un desen realist",
- "nvBhop": "BHOP|De la 100 la 1000 ms, în pagina Sensibilitate, dacă mouse-ul tău îl are",
- "nvAutonomia": "Cât ține bateria|Lângă procent vezi orele rămase, pentru PRO X SUPERLIGHT 2",
- "nvChiusi": "G HUB și Armoury Crate închise de tot|În Setări, General: rămân închise și după repornire, iar același comutator le readuce",
- "nvVetro": "Liquid Glass|Estomparea și opacitatea se văd acum pe toată cursa lor",
- "nvResto": "Corectat|Când schimbi repede stilul rămâne doar ultimul, iar Enter este în relief ca celelalte taste"
+ "nvNovita": "Noutățile, o singură dată|După fiecare actualizare citești aici ce s-a schimbat. Le regăsești în Setări, General"
 }

@@ -690,10 +690,5 @@
  "nvScheda": "The motherboard is on the Home page|Each fan has its own curve: drag three points or type degrees and percent. ASUS boards only for now, and Windows asks for permission",
  "nvFluida": "Smoother animations|They follow your screen, up to 180 frames per second. They used to stop at 60",
  "nvProfili": "Keyboard profiles with Fn|Fn and A, S, D, F, G, H: the lighting of the profile is back at once, with Aura Sync too",
- "nvMouse": "The mouse in its real color|Aero asks the mouse. The drawn wheel turns with yours, and the G305 and G502 have a realistic drawing",
- "nvBhop": "BHOP|From 100 to 1000 ms, on the Sensitivity page, if your mouse has it",
- "nvAutonomia": "How long the battery lasts|Next to the percentage you see the hours left, for the PRO X SUPERLIGHT 2",
- "nvChiusi": "G HUB and Armoury Crate really closed|In Settings, General: they stay closed after a restart, and the same switch puts them back",
- "nvVetro": "Liquid Glass|Blur and opacity now show along their whole range",
- "nvResto": "Fixed|Changing style quickly leaves only the last one, and Enter is raised like the other keys"
+ "nvNovita": "What's new, only once|After each update you read here what changed. Find it again in Settings, General"
 }
