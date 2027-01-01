@@ -2,6 +2,7 @@
 //! soltanto quando qualcosa cambia. Il vetro sfoca ciò che è già stato disegnato sotto.
 
 use crate::disegno::{self, Icona, Parte, Tratto};
+use crate::mouse::Tinta;
 use crate::tema::{Colore, Segno, Stile, Tema};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -81,9 +82,13 @@ enum Chiave {
     Guscio,
     Zigrino,
     Sagoma(u8),
+    Pezzo(u8, u8),
     Invio,
+    InvioFaccia,
     Glifo(char),
 }
+
+const FOTO_G502: u8 = 2;
 
 /// Quanto del disegno dello sfondo si vede attraverso il vetro.
 const SEGNO_NEL_VETRO: f32 = 0.28;
@@ -674,6 +679,10 @@ impl Tela {
         self.fine_velo();
     }
 
+    /// Via subito l'immagine di prima.
+    pub fn basta_dissolvenze(&mut self) {
+        (self.vecchia, self.macchia, self.sotto) = (None, None, 0.);
+    }
     pub fn sfumando(&self) -> bool {
         self.vecchia.is_some()
     }
@@ -906,7 +915,9 @@ impl Tela {
             Chiave::Guscio => disegno::guscio(),
             Chiave::Zigrino => disegno::zigrino(),
             Chiave::Sagoma(i) => disegno::sagoma()[i as usize].clone(),
+            Chiave::Pezzo(m, i) => disegno::pezzo(m, i),
             Chiave::Invio => disegno::invio(),
+            Chiave::InvioFaccia => disegno::invio_faccia(),
             Chiave::Glifo(c) => disegno::glifo(c),
         };
         let g = self.costruisci(&d).expect("geometria");
@@ -980,21 +991,84 @@ impl Tela {
     }
 
     /// Il mouse, con l'origine in alto al centro. `luci` accende ogni parte da 0 a 1.
-    pub fn mouse(&mut self, x: f32, y: f32, s: f32, t: &Tema, luci: [f32; 5], opacita: f32) {
-        let o = |c: Colore| c.alfa(opacita);
-        self.figura(Chiave::Guscio, x, y, s, Some(o(t.superficie)), Some((o(t.bordo), 1.25)), true);
-        for (i, p) in disegno::PARTI.into_iter().enumerate() {
-            let base = if p == Parte::Rotella { t.bordo } else { t.attiva };
-            let riempi = base.verso(t.accento, luci[i]);
-            self.figura(Chiave::Parte(p), x, y, s, Some(o(riempi)), Some((o(t.bordo.verso(t.accento, luci[i])), 1.25)), true);
+    /// Il guscio del disegno stilizzato: corpo, tasti, contorno, rotella. Un mouse nero in una finestra scura e uno bianco in
+    /// una chiara hanno già i colori dello stile; negli altri casi si vede il colore vero.
+    fn guscio_piatto(t: &Tema, tinta: Tinta) -> [Colore; 4] {
+        let c = Colore::hex;
+        match tinta {
+            Tinta::Ignota => [t.superficie, t.attiva, t.bordo, t.bordo],
+            Tinta::Nero if t.scuro => [t.superficie, t.attiva, t.bordo, t.bordo],
+            Tinta::Bianco if !t.scuro => [t.superficie, t.attiva, t.bordo, t.bordo],
+            Tinta::Nero => [c(0x2b2f34), c(0x3b4046), c(0x14171a), c(0x8b949c)],
+            Tinta::Bianco => [c(0xf1f3f5), c(0xdde2e7), c(0x7f8891), c(0x8a9299)],
+            altra => {
+                let b = altra.colore();
+                [b, b.verso(c(0xffffff), 0.16), b.verso(c(0), 0.45), b.verso(c(0), 0.5)]
+            }
         }
-        self.figura(Chiave::Zigrino, x, y, s, None, Some((o(t.sfondo), 1.25)), true);
-        self.cerchio(x, y + 65. * s, 0.55 * s, o(t.bordo));
+    }
+    /// Di che colore sono le scanalature sopra la rotella piatta.
+    fn riga_rotella(t: &Tema, tinta: Tinta, corpo: Colore) -> Colore {
+        if tinta == Tinta::Ignota { t.sfondo } else { corpo.verso(Colore::hex(if corpo.luminanza() > 0.4 { 0xffffff } else { 0 }), 0.4) }
+    }
+    /// Le righe della rotella. `giro` conta gli scatti: in su salgono, perché il dito le spinge lontano da sé.
+    /// Il modello dice dove sta la rotella: 0 G305, 1 G502, altrimenti il SUPERLIGHT.
+    fn righe_rotella(&self, modello: Option<u8>, x: f32, y: f32, s: f32, giro: f32, c: Colore) {
+        let (cx, prima, su, giu) = match modello { Some(0) => (0., 16.5, 14.5, 33.6), Some(FOTO_G502) => (5.2, 33.2, 33., 48.5), Some(_) => (0.4, 24., 22.6, 40.5), None => (0., 19.02, 16.2, 33.9) };
+        let (x, avanti) = (x + cx * s, giro.rem_euclid(1.));
+        for i in 0..8 {
+            let v = prima + 2.5 * (i as f32 - avanti);
+            // Ai bordi girano dietro: si spengono invece di essere tagliate.
+            let forza = ((v - su) / 2.).min((giu - v) / 2.).clamp(0., 1.);
+            if forza < 0.01 {
+                continue;
+            }
+            self.linea((x - 2. * s, y + v * s), (x + 2. * s, y + v * s), 1.25, c.alfa(forza));
+        }
+    }
+    /// G305 e G502 stilizzati: gli stessi colori e lo stesso tratto dell'altro.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mouse_altro(&mut self, modello: u8, x: f32, y: f32, s: f32, t: &Tema, luci: [f32; 5], opacita: f32, tinta: Tinta, giro: f32) {
+        let o = |c: Colore| c.alfa(opacita);
+        let [corpo, tasti, bordo, ruota] = Self::guscio_piatto(t, tinta);
+        self.figura(Chiave::Pezzo(modello, 0), x, y, s, Some(o(corpo)), Some((o(bordo), 1.25)), true);
+        for (i, luce) in [(9, None), (3, None), (1, Some(0)), (2, Some(1)), (4, Some(2)), (5, None), (6, None), (7, Some(3)), (8, Some(4))] {
+            let f = luce.map_or(0., |l: usize| luci[l]);
+            let pieno = if i == 9 && modello == 0 { None } else { Some(o(match i { 4 => ruota, 3 => corpo.verso(bordo, 0.3), _ => tasti }.verso(t.accento, f))) };
+            self.figura(Chiave::Pezzo(modello, i), x, y, s, pieno, Some((o(bordo.verso(t.accento, f)), 1.25)), true);
+        }
+        self.righe_rotella(Some(modello), x, y, s, giro, o(Self::riga_rotella(t, tinta, corpo)));
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn mouse(&mut self, x: f32, y: f32, s: f32, t: &Tema, luci: [f32; 5], opacita: f32, tinta: Tinta, giro: f32) {
+        let o = |c: Colore| c.alfa(opacita);
+        let [corpo, tasti, bordo, ruota] = Self::guscio_piatto(t, tinta);
+        self.figura(Chiave::Guscio, x, y, s, Some(o(corpo)), Some((o(bordo), 1.25)), true);
+        // Un guscio dal colore suo ha le fessure scure: sotto non deve vedersi la pagina.
+        if corpo != t.superficie {
+            for p in [Parte::Sinistro, Parte::Destro, Parte::Rotella] {
+                self.figura(Chiave::Parte(p), x, y + 1.1 * s, s, Some(o(bordo)), Some((o(bordo), if p == Parte::Rotella { 5. } else { 2.4 })), false);
+            }
+        }
+        for (i, p) in disegno::PARTI.into_iter().enumerate() {
+            let base = if p == Parte::Rotella { ruota } else { tasti };
+            let riempi = base.verso(t.accento, luci[i]);
+            self.figura(Chiave::Parte(p), x, y, s, Some(o(riempi)), Some((o(bordo.verso(t.accento, luci[i])), 1.25)), true);
+        }
+        let riga = Self::riga_rotella(t, tinta, corpo);
+        if giro.rem_euclid(1.) < 0.01 {
+            self.figura(Chiave::Zigrino, x, y, s, None, Some((o(riga), 1.25)), true);
+        } else {
+            self.righe_rotella(None, x, y, s, giro, o(riga));
+        }
+        self.cerchio(x, y + 65. * s, 0.55 * s, o(bordo));
     }
 
     /// L'Invio ISO, che occupa due righe con un gradino a sinistra.
-    pub fn invio(&mut self, x: f32, y: f32, u: f32, luce: Colore, faccia: Colore) {
-        self.figura(Chiave::Invio, x, y, u, Some(faccia), Some((luce, 1.5)), true);
+    /// Fatto come gli altri tasti: un piede e una faccia rialzata, che scende quando si preme. `giu` da 0 a 1.
+    pub fn invio(&mut self, x: f32, y: f32, u: f32, giu: f32, piede: Colore, faccia: Colore, filo: Option<Colore>) {
+        self.figura(Chiave::Invio, x, y, u, Some(piede), None, true);
+        self.figura(Chiave::InvioFaccia, x, y + 0.06 * giu * u, u, Some(faccia), filo.map(|c| (c, 1.)), true);
     }
 
     pub fn sagoma(&mut self, x: f32, y: f32, s: f32, t: &Tema, opacita: f32) {
@@ -1447,7 +1521,7 @@ impl Tela {
     fn materia(&mut self, r: Rett, raggio: f32, t: &Tema, v: Vetro) {
         let Some(f) = self.fondo_vetro.clone().and_then(|f| f.cast::<ID2D1Image>().ok()) else { return };
         let e = self.resto(r);
-        let k = chiave(&[r.l, r.a, e[0], e[1], raggio, v.ombra, v.lente, v.corpo, v.velina, v.riflesso, f32::from(self.tono)], Some(t));
+        let k = chiave(&[r.l, r.a, e[0], e[1], raggio, v.ombra, v.lente, v.corpo, v.velina, v.riflesso, f32::from(self.tono), self.opaco, self.sfoca], Some(t));
         let (x, y) = ((r.x * self.scala).floor() as i32, (r.y * self.scala).floor() as i32);
         let kt = chiave(&[(k >> 40) as f32, ((k >> 20) & 0xfffff) as f32, (k & 0xfffff) as f32, x as f32, y as f32], None);
         let ver = self.versione;
@@ -1457,6 +1531,7 @@ impl Tela {
         let area = if v.ombra > 0. { rett(r.x - 42., r.y - 42., r.l + 84., r.a + 84.) } else { r };
         let velo = move |s: &mut Self, r: Rett| {
             s.riempi(r, raggio, s.tinta_vetro(t).alfa(s.corpo_vetro(t, if v.ombra > 0. { V_PANNELLI } else { V_PULSANTI }, v.corpo)));
+            s.riempi(r, raggio, s.brina(t));
             if v.velina > 0. {
                 s.riempi(r, raggio, t.testo.alfa(v.velina));
             }
@@ -1600,18 +1675,21 @@ impl Tela {
     fn quanto_pieno(&self, base: f32, massimo: f32, minimo: f32) -> f32 {
         const FABBRICA: f32 = 0.2;
         let solito = base + (massimo - base) * FABBRICA;
-        if self.opaco < FABBRICA { minimo + (solito - minimo) * self.opaco / FABBRICA } else { base + (massimo - base) * self.opaco }
+        if self.opaco < FABBRICA { minimo + (solito - minimo) * self.opaco / FABBRICA } else { solito + (1. - solito) * (self.opaco - FABBRICA) / (1. - FABBRICA) }
     }
     /// Il colore del corpo del vetro. Come il tema è la sua superficie; scuro è quasi nero, con un'ombra della tinta
     /// del tema; chiaro è bianco, come il vetro di Apple.
     fn tinta_vetro(&self, t: &Tema) -> Colore {
-        match self.tono {
+        // Più è pieno più il suo colore si fa vedere: un vetro scuro e pieno su una finestra scura sembrerebbe sempre uguale.
+        let pieno = ((self.opaco - 0.2) / 0.8).clamp(0., 1.);
+        let c = match self.tono {
             // Non nero: lo stesso colore della finestra, molto più fondo.
             TONO_SCURO if t.scuro => t.attiva.verso(Colore::hex(0), 0.62),
             TONO_CHIARO if t.scuro => t.superficie.verso(Colore::hex(0xffffff), 0.26),
             TONO_CHIARO => Colore::hex(0xffffff),
             _ => t.superficie,
-        }
+        };
+        if t.scuro { c.verso(t.attiva.verso(t.bordo, 0.25), 0.6 * pieno) } else { c }
     }
     /// Quanto è pieno il corpo. `solito` è la misura senza tono. Il vetro scuro è scuro anche con l'opacità a zero:
     /// a farlo leggere è la tinta, non ciò che ha dietro. Quello chiaro resta un velo.
@@ -1628,7 +1706,22 @@ impl Tela {
             (TONO_CHIARO, false, _) => (0.4, 0.9),
             _ => return solito,
         };
-        da + (a - da) * self.opaco
+        // Da fabbrica è la misura di sempre. Sotto si svuota fino a quanto basta per leggere, sopra si riempie del tutto.
+        const FABBRICA: f32 = 0.2;
+        let di_fabbrica = da + (a - da) * FABBRICA;
+        let vuoto = match (parte, t.scuro) {
+            (V_MENU, _) => da * 0.8,
+            (_, true) if self.chiara => da,
+            (_, true) => 0.12,
+            _ => 0.14,
+        };
+        if self.opaco < FABBRICA { vuoto + (di_fabbrica - vuoto) * self.opaco / FABBRICA } else { di_fabbrica + (1. - di_fabbrica) * (self.opaco - FABBRICA) / (1. - FABBRICA) }
+    }
+    /// Il vetro smerigliato è anche più lattiginoso: la luce che passa si sparpaglia. Con la sfocatura a zero niente.
+    fn brina(&self, t: &Tema) -> Colore {
+        let b = (self.sfoca / 40.).clamp(0., 1.).powf(0.8);
+        // Sul bianco il bianco non si vede: lì il vetro smerigliato è un grigio appena accennato.
+        if t.scuro { Colore::hex(0xffffff).alfa(0.12 * b) } else { t.testo.alfa(0.055 * b) }
     }
     /// Ciò che si vede attraverso: saturazione, luce e contrasto. Senza tono si vede com'è.
     /// Le proporzioni vengono dallo studio dell'HyperGlass di Rusty Files (MIT) e del Liquid Glass di Apple.
@@ -1864,7 +1957,7 @@ impl Tela {
         // Ciò che finisce sotto non è più un testo da leggere.
         self.scritti.borrow_mut().retain(|(q, _)| !r.contiene(q.cx(), q.cy()));
         let e = self.resto(r);
-        let k = chiave(&[r.l, r.a, e[0], e[1], raggio, opacita, corpo, self.opaco, f32::from(self.tono), self.riposo], Some(t));
+        let k = chiave(&[r.l, r.a, e[0], e[1], raggio, opacita, corpo, self.opaco, self.sfoca, f32::from(self.tono), self.riposo], Some(t));
         self.appoggia(k ^ 1, rett(r.x - 42., r.y - 42., r.l + 84., r.a + 84.), r, |s, q| s.ombra(q, raggio, t, opacita));
         if self.di_vetro(parte) {
             // La barra è limpida: ciò che le passa sotto si legge ancora, piegato ai bordi. Sopra un testo invece si sfoca.
@@ -1883,6 +1976,9 @@ impl Tela {
             }
             self.appoggia(k ^ 2, r, r, |s, q| {
                 s.riempi(q, raggio, s.tinta_vetro(t).alfa(corpo * opacita));
+                // Un menu sta sopra a dei testi: lì il velo è un po' più leggero.
+                let b = s.brina(t);
+                s.riempi(q, raggio, b.alfa(opacita * if parte == V_MENU { 0.72 } else { 1. }));
                 s.riflesso(q, raggio, t, opacita * (1. - 0.45 * s.riposo));
             });
         } else {
@@ -2334,6 +2430,30 @@ struct DisegnoMosso {
     forme: [ID2D1Bitmap1; 2],
     ora: ID2D1Bitmap1,
 }
+impl Tinta {
+    /// Il colore pieno di un guscio colorato.
+    fn colore(self) -> Colore {
+        Colore::hex(match self {
+            Self::Magenta => 0xe0458b,
+            Self::Blu => 0x3a6fd8,
+            Self::Lilla => 0xc2a5e6,
+            Self::Menta => 0xa3d9c8,
+            Self::Bianco => 0xf4f6f8,
+            _ => 0x323437,
+        })
+    }
+    /// Lo stesso punto di plastica nera, in questo colore: quanta luce prende resta uguale, cambia la tinta.
+    fn plastica(self, nero: u32) -> Colore {
+        let n = Colore::hex(nero);
+        if matches!(self, Self::Nero | Self::Ignota) {
+            return n;
+        }
+        let luce = (((nero >> 8 & 0xff) as f32 - 13.) / 58.).clamp(0., 1.);
+        let pieno = self.colore();
+        let (fondo, cima) = if self == Self::Bianco { (Colore::hex(0x8f969d), Colore::hex(0xffffff)) } else { (pieno.verso(Colore::hex(0), 0.5), pieno.verso(Colore::hex(0xffffff), 0.16)) };
+        fondo.verso(cima, luce.powf(0.55))
+    }
+}
 /// Una lente: quanto è larga la fascia curva lungo il bordo, quanto sposta al massimo ciò che si vede, e
 /// quanto separa i colori, come fa un vetro vero.
 #[derive(Clone, Copy)]
@@ -2672,14 +2792,20 @@ impl Tela {
 
     /// Il PRO X SUPERLIGHT 2 come si vede dall'alto: plastica nera opaca, luce da in alto a sinistra.
     /// Le forme sono quelle vere in millimetri; nessuna foto, nessun marchio.
-    pub fn mouse_vero(&mut self, x: f32, y: f32, s: f32, t: &Tema, luci: [f32; 5], opacita: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn mouse_vero(&mut self, x: f32, y: f32, s: f32, t: &Tema, luci: [f32; 5], opacita: f32, tinta: Tinta, giro: f32) {
         if self.muta {
             return;
         }
         let area = rett(x - 48. * s, y - 12. * s, 96. * s, 154. * s);
         let tema = *t;
         let corpo = |g: &mut Self, x: f32, y: f32| {
-            let c = Colore::hex;
+            // La plastica ha il colore del mouse; rotella, vano e spia restano scuri in tutti.
+            let c = |v: u32| tinta.plastica(v);
+            // Le fessure fra i pezzi sono buie in ogni stile: sotto non si vede la pagina.
+            for p in [Parte::Sinistro, Parte::Destro, Parte::Rotella] {
+                g.figura(Chiave::Parte(p), x, y + 1.1 * s, s, Some(Colore::hex(0x0b0c0d)), Some((Colore::hex(0x0b0c0d), if p == Parte::Rotella { 5. } else { 2.4 })), false);
+            }
             // Il corpo: il fianco gira e si scurisce, sul dorso la plastica prende luce.
             g.figura_sfumata(Chiave::Guscio, x, y, s, (-31.5, 0.), (31.5, 0.), &[(0., c(0x111214)), (0.035, c(0x3a3c40)), (0.1, c(0x2b2d30)), (0.3, c(0x323437)), (0.5, c(0x2d2f32)), (0.75, c(0x232527)), (0.93, c(0x1a1b1d)), (0.975, c(0x2a2c2f)), (1., c(0x0d0e0f))]);
             g.figura_sfumata(Chiave::Guscio, x, y, s, (0., 50.), (0., 125.), &[(0., c(0).alfa(0.)), (0.62, c(0).alfa(0.06)), (0.9, c(0).alfa(0.34)), (1., c(0).alfa(0.62))]);
@@ -2697,20 +2823,6 @@ impl Tela {
                 g.figura_luce(k, x, y, s, (verso * 14., 26.), (9., 24.), c(0xffffff).alfa(if verso < 0. { 0.085 } else { 0.05 }));
                 g.figura(k, x, y, s, None, Some((c(0xffffff).alfa(0.1), 0.22)), false);
             }
-            // Il vano della rotella e la rotella: gomma scura che gira verso il fondo.
-            g.riempi(rett(x - 5. * s, y + 13.4 * s, 10. * s, 23.2 * s), 5. * s, c(0x050506));
-            g.bordo(rett(x - 5. * s, y + 13.4 * s, 10. * s, 23.2 * s), 5. * s, 0.25 * s, c(0xffffff).alfa(0.1));
-            let ruota = Chiave::Parte(Parte::Rotella);
-            g.figura_sfumata(ruota, x, y, s, (0., 15.2), (0., 34.8), &[(0., c(0x0a0a0b)), (0.2, c(0x2b2c2f)), (0.42, c(0x5a5d62)), (0.5, c(0x63666b)), (0.62, c(0x44464a)), (0.84, c(0x1d1e20)), (1., c(0x070708))]);
-            for i in 0..15 {
-                // Le scanalature si stringono verso i bordi, come su un cilindro.
-                let a = (i as f32 - 7.) / 7.6 * std::f32::consts::FRAC_PI_2;
-                let v = 25. + 9.7 * a.sin();
-                let f = a.cos();
-                g.linea((x - 3.1 * s, y + v * s), (x + 3.1 * s, y + v * s), (0.5 * f * s).max(0.4), c(0).alfa(0.35 + 0.35 * f));
-                g.linea((x - 3.1 * s, y + (v + 0.42 * f) * s), (x + 3.1 * s, y + (v + 0.42 * f) * s), (0.18 * s).max(0.3), c(0xffffff).alfa(0.16 * f));
-            }
-            g.figura_sfumata(ruota, x, y, s, (-3.5, 0.), (3.5, 0.), &[(0., c(0).alfa(0.75)), (0.25, c(0).alfa(0.)), (0.75, c(0).alfa(0.)), (1., c(0).alfa(0.8))]);
             // I due pulsanti laterali.
             for p in [Parte::Anteriore, Parte::Posteriore] {
                 let k = Chiave::Parte(p);
@@ -2719,8 +2831,27 @@ impl Tela {
                 g.figura(k, x, y, s, None, Some((c(0xffffff).alfa(0.14), 0.18)), false);
             }
             // La spia dello stato, spenta.
+            let c = Colore::hex;
             g.cerchio(x, y + 65. * s, 0.62 * s, c(0x08090a));
             g.anello_sottile(x, y + 65. * s, 0.62 * s, (0.12 * s).max(0.4), c(0xffffff).alfa(0.16));
+        };
+        // La rotella gira: si disegna ogni volta, sopra al corpo che resta fermo.
+        let rotella = |g: &mut Self| {
+            let c = Colore::hex;
+            // Il vano della rotella e la rotella: gomma scura che gira verso il fondo.
+            g.riempi(rett(x - 5. * s, y + 13.4 * s, 10. * s, 23.2 * s), 5. * s, c(0x050506));
+            g.bordo(rett(x - 5. * s, y + 13.4 * s, 10. * s, 23.2 * s), 5. * s, 0.25 * s, c(0xffffff).alfa(0.1));
+            let ruota = Chiave::Parte(Parte::Rotella);
+            g.figura_sfumata(ruota, x, y, s, (0., 15.2), (0., 34.8), &[(0., c(0x0a0a0b)), (0.2, c(0x2b2c2f)), (0.42, c(0x5a5d62)), (0.5, c(0x63666b)), (0.62, c(0x44464a)), (0.84, c(0x1d1e20)), (1., c(0x070708))]);
+            for i in 0..16 {
+                // Le scanalature si stringono verso i bordi, come su un cilindro. In su salgono: il dito le spinge lontano.
+                let a = (i as f32 - 7. - giro.rem_euclid(1.)) / 7.6 * std::f32::consts::FRAC_PI_2;
+                let v = 25. + 9.7 * a.sin();
+                let f = a.cos().max(0.);
+                g.linea((x - 3.1 * s, y + v * s), (x + 3.1 * s, y + v * s), (0.5 * f * s).max(0.4), c(0).alfa(0.35 + 0.35 * f));
+                g.linea((x - 3.1 * s, y + (v + 0.42 * f) * s), (x + 3.1 * s, y + (v + 0.42 * f) * s), (0.18 * s).max(0.3), c(0xffffff).alfa(0.16 * f));
+            }
+            g.figura_sfumata(ruota, x, y, s, (-3.5, 0.), (3.5, 0.), &[(0., c(0).alfa(0.75)), (0.25, c(0).alfa(0.)), (0.75, c(0).alfa(0.)), (1., c(0).alfa(0.8))]);
         };
         let velo = opacita < 0.996;
         if velo {
@@ -2733,12 +2864,110 @@ impl Tela {
             ombra(self, x, y);
             corpo(self, x, y);
         } else {
-            self.scorta(&[610., s], t, area, |g, o| ombra(g, x - o.0, y - o.1));
-            self.scorta(&[609., s], t, area, |g, o| corpo(g, x - o.0, y - o.1));
+            self.scorta(&[610., s, tinta as u8 as f32], t, area, |g, o| ombra(g, x - o.0, y - o.1));
+            self.scorta(&[609., s, tinta as u8 as f32], t, area, |g, o| corpo(g, x - o.0, y - o.1));
         }
+        rotella(self);
         self.luci_mouse(x, y, s, t, luci, 0.62);
         if velo {
             self.fine_velo();
+        }
+    }
+    /// G305 e G502 realistici: stessa luce e stessa plastica del SUPERLIGHT, forme loro.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mouse_altro_vero(&mut self, modello: u8, x: f32, y: f32, s: f32, t: &Tema, luci: [f32; 5], opacita: f32, tinta: Tinta, giro: f32) {
+        if self.muta {
+            return;
+        }
+        let area = rett(x - 62. * s, y - 12. * s, 124. * s, 154. * s);
+        let (tema, p) = (*t, |i: u8| Chiave::Pezzo(modello, i));
+        let largo = if modello == 1 { 36. } else { 34.5 };
+        let corpo = |g: &mut Self, x: f32, y: f32| {
+            let c = |v: u32| tinta.plastica(v);
+            let n = Colore::hex;
+            g.figura_sfumata(p(0), x, y, s, (-largo, 0.), (largo * 0.84, 0.), &[(0., c(0x111214)), (0.04, c(0x3a3c40)), (0.12, c(0x2a2c2f)), (0.34, c(0x323437)), (0.55, c(0x2b2d30)), (0.8, c(0x212325)), (0.95, c(0x17181a)), (0.98, c(0x2a2c2f)), (1., c(0x0d0e0f))]);
+            g.figura_sfumata(p(0), x, y, s, (0., 50.), (0., 125.), &[(0., n(0).alfa(0.)), (0.6, n(0).alfa(0.06)), (0.9, n(0).alfa(0.32)), (1., n(0).alfa(0.6))]);
+            g.figura_luce(p(0), x, y, s, (-7., 84.), (25., 30.), n(0xffffff).alfa(0.1));
+            g.figura(p(0), x, y, s, None, Some((n(0xffffff).alfa(0.13), 0.35)), false);
+            if modello == 1 {
+                // L'ala per il pollice è più bassa, in ombra, e il dorso ha la sua piega lucida.
+                g.figura_sfumata(p(9), x, y, s, (-41., 0.), (-26., 0.), &[(0., c(0x2e3033)), (0.45, c(0x1c1d1f)), (1., c(0x0c0d0e))]);
+                g.figura(p(9), x, y, s, None, Some((n(0xffffff).alfa(0.1), 0.25)), false);
+                for (a, b) in [((-25.6, 84.), (-9., 99.)), ((-9., 99.), (-1.6, 105.)), ((-1.6, 105.), (-1.2, 123.6))] {
+                    g.linea((x + a.0 * s, y + a.1 * s), (x + b.0 * s, y + b.1 * s), (1.3 * s).max(0.6), n(0).alfa(0.6));
+                    g.linea((x + (a.0 + 0.7) * s, y + (a.1 + 0.5) * s), (x + (b.0 + 0.7) * s, y + (b.1 + 0.5) * s), (0.35 * s).max(0.4), n(0xffffff).alfa(0.16));
+                }
+            }
+            for (i, verso) in [(1u8, -1f32), (2, 1.)] {
+                let k = p(i);
+                g.figura(k, x + 0.25 * s, y + 0.6 * s, s, Some(n(0).alfa(0.55)), Some((n(0).alfa(0.65), 0.9)), false);
+                let (fuori, dentro) = if verso < 0. { ([0x1c1d20, 0x44474b, 0x3a3c40], [0x33363a, 0x26282b]) } else { ([0x131416, 0x2b2d30, 0x27292c], [0x2b2d30, 0x222426]) };
+                g.figura_sfumata(k, x, y, s, (verso * 30., 0.), (verso * 5., 0.), &[(0., c(fuori[0])), (0.07, c(fuori[1])), (0.2, c(fuori[2])), (0.62, c(dentro[0])), (0.93, c(dentro[1])), (1., c(0x141517))]);
+                g.figura_sfumata(k, x, y, s, (0., 0.), (0., 62.), &[(0., n(0).alfa(0.45)), (0.12, n(0xffffff).alfa(0.045)), (0.4, n(0xffffff).alfa(0.015)), (0.8, n(0).alfa(0.05)), (1., n(0).alfa(0.2))]);
+                g.figura_luce(k, x, y, s, (verso * 15., 28.), (9., 24.), n(0xffffff).alfa(if verso < 0. { 0.085 } else { 0.05 }));
+                g.figura(k, x, y, s, None, Some((n(0xffffff).alfa(0.1), 0.22)), false);
+            }
+            // Il canale è lucido: un riflesso netto da un lato solo.
+            g.figura_sfumata(p(3), x, y, s, (-5.5, 0.), (5., 0.), &[(0., n(0x2c2e31)), (0.16, n(0x0a0b0c)), (0.7, n(0x060707)), (0.9, n(0x1f2123)), (1., n(0x0a0b0c))]);
+            g.figura(p(3), x, y, s, None, Some((n(0xffffff).alfa(0.08), 0.2)), false);
+            for i in [5u8, 6, 7, 8] {
+                if modello == 0 && i == 6 {
+                    g.figura(p(6), x, y, s, Some(n(0x08090a)), Some((n(0xffffff).alfa(0.18), 0.12)), false);
+                    continue;
+                }
+                let lato = i >= 7;
+                g.figura(p(i), x + 0.25 * s, y + 0.35 * s, s, Some(n(0).alfa(0.7)), Some((n(0).alfa(0.5), 0.6)), false);
+                let (da, a) = if lato { ((-36., 0.), (-24., 0.)) } else { ((0., 38.), (0., 62.)) };
+                let t = |v: u32| if lato { c(v) } else { n(v) };
+                g.figura_sfumata(p(i), x, y, s, da, a, &[(0., t(0x1b1c1e)), (0.3, t(0x4a4d52)), (0.6, t(0x35373b)), (1., t(0x1c1d1f))]);
+                g.figura(p(i), x, y, s, None, Some((n(0xffffff).alfa(0.15), 0.2)), false);
+            }
+        };
+        // Ferma nella copia la plastica, la rotella si disegna ogni volta: gira.
+        let rotella = |g: &mut Self| {
+            let n = Colore::hex;
+            let (su, giu, cx) = if modello == 1 { (21.6, 41.4, 0.4) } else { (13.5, 34.5, 0.) };
+            g.figura_sfumata(p(4), x, y, s, (0., su), (0., giu), &[(0., n(0x0a0a0b)), (0.2, n(0x2b2c2f)), (0.42, n(0x5a5d62)), (0.5, n(0x63666b)), (0.62, n(0x44464a)), (0.84, n(0x1d1e20)), (1., n(0x070708))]);
+            let (mezzo, raggio) = ((su + giu) / 2., (giu - su) / 2.);
+            let righe = if modello == 1 { 7 } else { 15 };
+            for i in 0..=righe {
+                let a = ((i as f32 + 0.5 - giro.rem_euclid(1.)) / righe as f32 * 2. - 1.) * std::f32::consts::FRAC_PI_2 * 0.94;
+                let (v, f) = (mezzo + raggio * 0.97 * a.sin(), a.cos());
+                if f < 0.08 || a > 1.5 {
+                    continue;
+                }
+                g.linea((x + (cx - 3.5) * s, y + v * s), (x + (cx + 3.5) * s, y + v * s), (if modello == 1 { 1.1 } else { 0.5 } * f * s).max(0.4), n(0).alfa(0.35 + 0.35 * f));
+            }
+            g.figura_sfumata(p(4), x, y, s, (cx - 4., 0.), (cx + 4., 0.), &[(0., n(0).alfa(0.75)), (0.25, n(0).alfa(0.)), (0.75, n(0).alfa(0.)), (1., n(0).alfa(0.8))]);
+        };
+        let velo = opacita < 0.996;
+        if velo {
+            self.velo(area, opacita);
+        }
+        let ombra = |g: &mut Self, x: f32, y: f32| g.bagliore(4.2 * s, if tema.scuro { 0.75 } else { 0.42 }, |g| g.riempi(rett(x - 28. * s, y + 14. * s, 56. * s, 112. * s), 28. * s, Colore::hex(0)));
+        if s < 0.9 {
+            ombra(self, x, y);
+            corpo(self, x, y);
+        } else {
+            self.scorta(&[612., s, f32::from(modello)], t, area, |g, o| ombra(g, x - o.0, y - o.1));
+            self.scorta(&[611., s, f32::from(modello), tinta as u8 as f32], t, area, |g, o| corpo(g, x - o.0, y - o.1));
+        }
+        rotella(self);
+        for (i, l) in [(1u8, 0usize), (2, 1), (4, 2), (7, 3), (8, 4)] {
+            if luci[l] > 0.004 {
+                self.figura(p(i), x, y, s, Some(t.accento.alfa(luci[l] * 0.62)), None, true);
+            }
+        }
+        if velo {
+            self.fine_velo();
+        }
+    }
+    /// Sopra una foto la rotella non può girare: mentre si scorre le passano sopra le sue scanalature.
+    pub fn rotella_in_foto(&mut self, modello: Option<u8>, x: f32, y: f32, s: f32, giro: f32, forza: f32) {
+        if !self.muta && forza > 0.01 {
+            // Nella foto del G502 c'è anche il cavo: il mouse è più piccolo e più in basso.
+            let modello = if modello == Some(1) { Some(FOTO_G502) } else { modello };
+            self.righe_rotella(modello, x, y, s, giro, Colore::hex(0xffffff).alfa(0.5 * forza));
         }
     }
 }

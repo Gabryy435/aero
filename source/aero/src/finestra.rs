@@ -35,6 +35,8 @@ use windows::core::{PCWSTR, w};
 const NOVITA: u32 = WM_APP + 1;
 /// Un programma da chiudere non si è lasciato toccare: la prossima volta serve l'amministratore.
 const NEGATA: u32 = WM_APP + 9;
+/// Finito di bloccare o sbloccare un programma; il primo numero dice se è andata: 0 sì, 1 no, 2 permesso negato.
+const BLOCCATO: u32 = WM_APP + 21;
 const VASSOIO: u32 = WM_APP + 2;
 const RIAPRI: u32 = WM_APP + 3;
 const MACRO_FERMA: u32 = WM_APP + 4;
@@ -92,6 +94,8 @@ struct Finestra {
     prova: Option<Esecutore<UscitaWindows>>,
     dati: PathBuf,
     isolata: bool,
+    /// Le ventole della scheda madre, attraverso l'Aero coi permessi.
+    ventole: crate::ventole::Maniglia,
     chiude: bool,
     vassoio: bool,
     segue: bool,
@@ -135,6 +139,19 @@ impl Campanello {
             let _ = PostMessageW(Some(HWND(self.0 as _)), m, WPARAM(0), LPARAM(0));
         }
     }
+}
+
+/// Riavvia Aero coi permessi di amministratore per una cosa sola e aspetta che finisca. Nulla se il permesso non arriva.
+fn da_amministratore(hwnd: isize, cosa: &str) -> Option<u32> {
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    let p = sistema::avvia_da_amministratore(hwnd, cosa)?;
+    let mut esito = 1u32;
+    unsafe {
+        WaitForSingleObject(p, 120_000);
+        let _ = GetExitCodeProcess(p, &mut esito);
+        let _ = windows::Win32::Foundation::CloseHandle(p);
+    }
+    Some(esito)
 }
 
 /// Windows lo dice da solo quando cambia il programma davanti: non serve guardare di continuo.
@@ -200,7 +217,7 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
         let nascosta = a.all_accesso && pref.start_minimized && !a.verticale && a.foto.is_none();
         let nel_vassoio = nascosta && pref.minimize_tray;
         let mut f = Finestra {
-            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, isolata: a.separata || a.verticale || a.sola_lettura,
+            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, ventole: Default::default(), isolata: a.separata || a.verticale || a.sola_lettura,
             chiude: false, vassoio: false, segue: false, mosso: false, rotella: None, foglio_da: 0., a_zone: false, zone: Default::default(), in_ritmo: false, testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
         };
         if !f.isolata {
@@ -734,6 +751,7 @@ impl Finestra {
         }
         self.app.q = nuovo;
         self.app.consumo = *self.misure.ultimo.lock().unwrap();
+        self.app.ventole = self.ventole.quadro.lock().unwrap().clone();
         let agg = self.aggiorna.lock().unwrap().clone();
         if agg != self.app.aggiornamento {
             // Se ne è occupata da sola: una riga basta a farlo sapere.
@@ -1100,6 +1118,39 @@ fn esegui_effetti() {
                                     c.suona(if negati > 0 { NEGATA } else { NOVITA });
                                 });
                             }
+                        }
+                    }
+                    Effetto::Blocca(p, si) => {
+                        if con(|f| f.isolata) == Some(false) {
+                            let c = Campanello(hwnd.0 as isize);
+                            // La domanda di Windows può restare aperta quanto vuole: la finestra intanto vive.
+                            let _ = std::thread::Builder::new().name("Aero blocca".into()).spawn(move || {
+                                let esito = da_amministratore(c.0, &format!("{} {}", if si { "--blocca" } else { "--sblocca" }, p.sigla()));
+                                if esito == Some(0) {
+                                    crate::blocca::voce_di_avvio(p, si);
+                                }
+                                let _ = PostMessageW(Some(HWND(c.0 as _)), BLOCCATO, WPARAM(match esito { Some(0) => 0, Some(_) => 1, None => 2 }), LPARAM(0));
+                            });
+                        } else {
+                            con(|f| f.app.bloccando = None);
+                        }
+                    }
+                    Effetto::Energia(i) => {
+                        if con(|f| f.isolata) == Some(false) && !crate::scheda_madre::metti_energia(i) {
+                            con(|f| {
+                                let ora = f.s.ora;
+                                f.app.energia.2 = f64::NEG_INFINITY;
+                                f.app.avvisa(ora, t("energiaNo"), true);
+                            });
+                        }
+                    }
+                    Effetto::Ventole(l) => {
+                        let c = Campanello(hwnd.0 as isize);
+                        con(|f| if f.isolata { f.app.ventole.in_corso = None } else { f.ventole.manda(c.0, l, move || c.suona(NOVITA)) });
+                    }
+                    Effetto::SitoAsus => {
+                        if let Some(sito) = con(|f| f.app.scheda.as_ref().filter(|_| !f.isolata).map(|s| wide(&s.sito()))).flatten() {
+                            let _ = ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(sito.as_ptr()), None, None, SW_SHOWNORMAL);
                         }
                     }
                     Effetto::ApriCartella => {
@@ -1512,6 +1563,19 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
             }
             NOVITA => {
                 con(|f| f.novita());
+                return zero;
+            }
+            BLOCCATO => {
+                con(|f| {
+                    let ora = f.s.ora;
+                    (f.app.bloccando, f.app.blocchi.1) = (None, f64::NEG_INFINITY);
+                    match w.0 {
+                        0 => {}
+                        1 => f.app.avvisa(ora, t("bloccoAMeta"), true),
+                        _ => f.app.avvisa(ora, t("bloccoNegato"), true),
+                    }
+                    f.fotogramma(Evento::Nessuno);
+                });
                 return zero;
             }
             NEGATA => {

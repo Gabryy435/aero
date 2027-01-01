@@ -962,7 +962,10 @@ impl App {
             let mostra = if self.indicati.contains(&i) { self.indica } else { 0. };
             let segno = segno.verso(tema.su_accento, mostra);
             if i == n {
-                ui.t.invio(bx + 13.5 * u, by + u, u, if tema.scuro { base.verso(tema.testo, 0.1) } else { base }.verso(v, 0.25 * f), sopra.verso(v, 0.35 * giu));
+                ui.t.invio(bx + 13.5 * u, by + u, u, giu, base, sopra.verso(v, 0.35 * giu), dettaglio.then_some(velo));
+                if mostra > 0. {
+                    ui.t.invio(bx + 13.5 * u, by + u, u, giu, tema.accento.alfa(0.), tema.accento.alfa(mostra), None);
+                }
             } else if !fermi {
                 cappuccio(ui.t, r, giu, v);
             }

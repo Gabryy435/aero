@@ -39,7 +39,7 @@ impl App {
             (true, true) => 112.,
             (false, false) => 148.,
             (false, true) => 208.,
-        };
+        } + if self.mostra_bhop(&m) { if basso { 44. } else { 54. } } else { 0. };
         self.pannello_dpi(ui, &m, rett(r.x, r.y, r.l, r.a - hf - 16.));
         self.pannello_frequenza(ui, &m, rett(r.x, r.basso() - hf, r.l, hf), basso);
     }
@@ -94,9 +94,56 @@ impl App {
             let nel_mouse = matches!(f, Fonte::Slot(_));
             let zona = if nel_mouse { rett(x + largo * 0.5, y, largo * 0.5, 40.) } else { rett(x, y, largo, 40.) };
             self.sollevamento(ui, m, f, zona, !nel_mouse);
+            y += if basso { 44. } else { 54. };
+        }
+        if self.mostra_bhop(m) {
+            self.riga_bhop(ui, m, rett(x, y, largo, 40.));
         }
     }
 
+    /// Solo per i mouse che ce l'hanno, e solo quando comanda Aero: nella memoria del mouse non si scrive.
+    fn mostra_bhop(&self, m: &MouseQ) -> bool {
+        m.ha_bhop && !m.a_bordo() && self.fonte_ora(m) == Fonte::App
+    }
+    /// BHOP: uno scatto solo della rotella non conta, se non ne arriva un altro entro il tempo scelto.
+    fn riga_bhop(&mut self, ui: &mut Ui, m: &MouseQ, r: Rett) {
+        let (su, fermo) = (m.bhop > 0, m.assente.is_some());
+        let (min, max) = crate::mouse::BHOP_TEMPI;
+        if su {
+            self.bhop_scelto = m.bhop;
+        }
+        let corsa = (r.l * 0.26).clamp(150., 260.);
+        let x_leva = r.destra() - LEVA.0;
+        let (x_testo, x_corsa) = (x_leva - 24., x_leva - 24. - 72. - corsa);
+        let tagliato = ui.etichetta(rett(r.x, r.y, x_corsa - 20. - r.x, r.a), "BHOP", t("bhopNota"), if fermo { 0.5 } else { 1. });
+        let k = id("bhop tempo");
+        let mostra = match self.mano { Some((h, v)) if h == k => Self::bhop_da(v), _ => self.bhop_scelto };
+        let p = |ms: u16| f32::from(ms - min) / f32::from(max - min);
+        let c = ui.cursore(k, rett(x_corsa, r.cy() - 16., corsa, 32.), t("bhopTempo"), p(mostra), (mostra.into(), min.into(), max.into()), None, !su || fermo);
+        ui.testo(x_testo, r.cy() - 10., &format!("{mostra} ms"), Stile::Testo, ui.tema.secondario.alfa(if su && !fermo { 1. } else { 0.5 }), Allinea::Fine);
+        if let Some(v) = c.mano {
+            self.mano = Some((k, v));
+        }
+        let nuovo = c.lascia.map(Self::bhop_da).or(c.valore.map(|v| Self::bhop_da(p((v.clamp(min.into(), max.into())) as u16)))).or((c.passi != 0).then(|| (i32::from(mostra) + 100 * c.passi.clamp(-9, 9)).clamp(min.into(), max.into()) as u16));
+        if c.lascia.is_some() {
+            self.mano = None;
+        }
+        let mut manda = nuovo.filter(|n| su && *n != m.bhop);
+        if ui.interruttore(id("bhop"), x_leva, r.cy() - LEVA.1 / 2., "BHOP", su, fermo) {
+            manda = Some(if su { 0 } else { self.bhop_scelto });
+        }
+        ui.s.nodi.last_mut().unwrap().tagliato = tagliato;
+        if let Some(ms) = manda {
+            if let Some(x) = self.mouse_mut() {
+                x.bhop = ms;
+            }
+            self.chiedi(crate::motore::Comando::Bhop(m.id.clone(), ms));
+        }
+    }
+    fn bhop_da(p: f32) -> u16 {
+        let (min, max) = crate::mouse::BHOP_TEMPI;
+        ((f32::from(min) + f32::from(max - min) * p.clamp(0., 1.)) / 100.).round() as u16 * 100
+    }
     /// Quanto si può alzare il mouse prima che smetta di muovere il puntatore.
     fn sollevamento(&mut self, ui: &mut Ui, m: &MouseQ, f: Fonte, r: Rett, spiega: bool) {
         let ora = match f {
@@ -200,7 +247,7 @@ impl App {
             ui.t.testo(&(i + 1).to_string(), r.x + 50., q.cy() - 13., Stile::Nome, tema.testo.alfa(velo), Allinea::Inizio);
             // "In uso" si scrive solo dove è vero: il livello scelto può essere ancora in attesa.
             let vero = attesa && m.letto.x == u32::from(liv.dpi[i]);
-            let detto = if uso && di_partenza { Some(("diPartenza", tema.secondario)) } else if uso && attesa { Some(("inAttesa", tema.ambra)) } else if uso || vero { Some(("inUso", tema.accento)) } else { None };
+            let detto = if uso && di_partenza { Some(("diPartenza", tema.secondario)) } else if uso && attesa { Some(("inAttesa", tema.ambra)) } else if uso || vero { Some(("inUso", tema.accento.verso(tema.testo, if ui.t.di_vetro(crate::gfx::V_PANNELLI) { 0.35 * (1. - (ui.t.opaco / 0.2).min(1.)) } else { 0. }))) } else { None };
             if let Some((nome, c)) = detto {
                 let p = ui.t.impagina(t(nome), Stile::Secondario, Some(corsa.0 - r.x - 70. - 18.), 1);
                 ui.t.disegna(&p, r.x + 70., q.cy() - 7., c);

@@ -1,0 +1,468 @@
+//! Le ventole delle schede madri ASUS, dalla porta che ASUS mette in Windows per i suoi programmi (`ASUSManagement`).
+//!
+//! Serve un amministratore: lo fa una seconda Aero, avviata da Windows col permesso, che parla con la prima da un canale
+//! privato e sa fare tre cose sole: leggere, dare a una ventola una curva dentro i limiti, rimettere com'era. I limiti li
+//! controlla lei, chiunque chieda. Nessun driver, niente tensioni, niente overclock, niente impostazioni del BIOS.
+
+use crate::wmi::{Classe, Valore, Valori};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Write};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+/// Tre punti: gradi e percento, gradi e percento, gradi e percento.
+pub type Curva = [u8; 6];
+/// Il processore e fino a tre ventole del case. La pompa di un raffreddamento a liquido non si tocca mai.
+pub const TIPI: [u8; 4] = [0, 1, 2, 3];
+const GRADI: [u8; 3] = [40, 60, 75];
+const MANUALE: &str = "MANUAL";
+
+/// Sotto questa velocità non si scende: sono i minimi che ASUS accetta nel BIOS delle sue schede.
+pub fn minimo(tipo: u8) -> u8 {
+    if tipo == 0 { 20 } else { 60 }
+}
+/// Dalla velocità a riposo la curva intera: ferma lì fino a 40 gradi, al massimo già a 75.
+pub fn curva_da(tipo: u8, riposo: u8) -> Curva {
+    let r = riposo.clamp(minimo(tipo), 100);
+    let mezzo = f32::from(r) + f32::from(100 - r) * 0.45;
+    [GRADI[0], r, GRADI[1], mezzo.round() as u8, GRADI[2], 100]
+}
+/// Ciò che può arrivare alla scheda: calda vuol dire più veloce, mai sotto il minimo, al massimo prima dei 75 gradi.
+fn sicura(tipo: u8, c: &Curva) -> bool {
+    let [t1, d1, t2, d2, t3, d3] = *c;
+    TIPI.contains(&tipo) && (20..=75).contains(&t1) && t1 < t2 && t2 < t3 && t3 <= 75 && d1 >= minimo(tipo) && d1 <= d2 && d2 <= d3 && d3 == 100
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Regola {
+    pub modo: String,
+    /// La soglia di allarme in giri: si riscrive sempre com'era.
+    pub allarme: u32,
+    pub profilo: String,
+    /// Da quale sensore: solo alcune schede lo chiedono.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sorgente: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ComEra {
+    regola: Regola,
+    curva: Option<Curva>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ventola {
+    pub tipo: u8,
+    pub profilo: String,
+    pub curva: Option<Curva>,
+    /// La curva che ha adesso gliel'ha data Aero.
+    pub nostra: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Lavoro {
+    /// Chiede il permesso a Windows e legge le ventole.
+    Apri,
+    /// Ventola e velocità a riposo.
+    Metti(u8, u8),
+    Rimetti(u8),
+}
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+struct Risposta {
+    ventole: Vec<Ventola>,
+    errore: Option<String>,
+}
+
+/// La scheda, vera o finta.
+trait Scheda {
+    fn regola(&mut self, tipo: u8) -> Result<Regola, String>;
+    fn metti_regola(&mut self, tipo: u8, r: &Regola) -> Result<(), String>;
+    fn curva(&mut self, tipo: u8, modo: &str) -> Result<Curva, String>;
+    fn metti_curva(&mut self, tipo: u8, modo: &str, c: &Curva) -> Result<(), String>;
+    fn ricordo(&self, tipo: u8) -> Option<ComEra>;
+    fn ricorda(&mut self, tipo: u8, v: Option<&ComEra>) -> bool;
+}
+
+fn leggi(s: &mut impl Scheda) -> Vec<Ventola> {
+    TIPI.into_iter().filter_map(|tipo| {
+        let r = s.regola(tipo).ok().filter(|r| !r.modo.is_empty())?;
+        let nostra = r.profilo == MANUALE && s.ricordo(tipo).is_some();
+        Some(Ventola { tipo, curva: s.curva(tipo, &r.modo).ok(), profilo: r.profilo, nostra })
+    }).collect()
+}
+
+fn riscrivi(s: &mut impl Scheda, tipo: u8, c: &ComEra) -> Result<(), String> {
+    if let Some(curva) = &c.curva {
+        // La curva si può scrivere solo col profilo manuale: prima lei, poi il profilo di prima.
+        let _ = s.metti_curva(tipo, &c.regola.modo, curva);
+    }
+    s.metti_regola(tipo, &c.regola)?;
+    if s.regola(tipo)? == c.regola { Ok(()) } else { Err("vErrore".into()) }
+}
+
+fn metti(s: &mut impl Scheda, tipo: u8, c: &Curva) -> Result<(), String> {
+    if !sicura(tipo, c) {
+        return Err("valori".into());
+    }
+    let regola = s.regola(tipo)?;
+    let ora = ComEra { curva: s.curva(tipo, &regola.modo).ok(), regola };
+    // Se il profilo manuale non è nostro, com'è adesso è "com'era": il ricordo vecchio non vale più.
+    let nostra = ora.regola.profilo == MANUALE && s.ricordo(tipo).is_some();
+    if !nostra && !s.ricorda(tipo, Some(&ora)) {
+        return Err("vErrore".into());
+    }
+    let modo = ora.regola.modo.clone();
+    let esito = (|| {
+        let nuova = Regola { profilo: MANUALE.into(), ..ora.regola.clone() };
+        if !nostra {
+            s.metti_regola(tipo, &nuova)?;
+        }
+        s.metti_curva(tipo, &modo, c)?;
+        // Non basta che dica di sì: si rilegge.
+        if s.regola(tipo)? == nuova && s.curva(tipo, &modo)? == *c { Ok(()) } else { Err("vErrore".to_string()) }
+    })();
+    if let Err(e) = esito {
+        let tornata = riscrivi(s, tipo, &ora).is_ok();
+        if tornata && !nostra {
+            s.ricorda(tipo, None);
+        }
+        return Err(if tornata { "vErrore".into() } else { e });
+    }
+    Ok(())
+}
+
+fn rimetti(s: &mut impl Scheda, tipo: u8) -> Result<(), String> {
+    let Some(c) = s.ricordo(tipo) else { return Ok(()) };
+    riscrivi(s, tipo, &c)?;
+    s.ricorda(tipo, None);
+    Ok(())
+}
+
+fn esegui(s: &mut impl Scheda, l: &Lavoro) -> Risposta {
+    let esito = match l {
+        Lavoro::Apri => Ok(()),
+        Lavoro::Metti(t, v) => metti(s, *t, &curva_da(*t, *v)),
+        Lavoro::Rimetti(t) if TIPI.contains(t) => rimetti(s, *t),
+        Lavoro::Rimetti(_) => Err("valori".into()),
+    };
+    let ventole = leggi(s);
+    let errore = esito.err().map(|e| if ["vErrore", "valori"].contains(&e.as_str()) { e } else { "vNonRisponde".into() });
+    Risposta { errore: errore.or(ventole.is_empty().then(|| "vNessuna".into())), ventole }
+}
+
+// ---------- la scheda vera ----------
+
+const RICORDI: &str = r"SOFTWARE\AeroHub\Ventole";
+
+struct Asus {
+    c: Classe,
+    /// Chiede anche da quale sensore leggere la temperatura.
+    con_sorgente: bool,
+    /// L'ultima lettura: due uguali di fila danno la risposta vecchia.
+    ultima: Option<(&'static str, u8)>,
+}
+impl Asus {
+    fn apri() -> Result<Self, String> {
+        let c = Classe::apri(r"root\wmi", "ASUSManagement")?;
+        let con_sorgente = c.parametri("SetFanPolicy")?.iter().any(|p| p == "Source");
+        Ok(Self { c, con_sorgente, ultima: None })
+    }
+    fn chiedi(&mut self, metodo: &'static str, tipo: u8, altre: &[(&str, Valore)]) -> Result<Valori, String> {
+        let parti = |t: u8| [("FanType", Valore::Numero(t.into()))].into_iter().chain(altre.iter().cloned()).collect::<Vec<_>>();
+        if self.ultima == Some((metodo, tipo)) {
+            let _ = self.c.chiama(metodo, &parti(if tipo == 0 { 1 } else { 0 }));
+        }
+        self.ultima = Some((metodo, tipo));
+        bene(self.c.chiama(metodo, &parti(tipo))?)
+    }
+}
+fn bene(v: Valori) -> Result<Valori, String> {
+    match v.get("ErrorCode") {
+        Some(Valore::Numero(0)) => Ok(v),
+        altro => Err(format!("{altro:?}")),
+    }
+}
+fn numero(v: &Valori, n: &str) -> Result<u32, String> {
+    if let Some(Valore::Numero(x)) = v.get(n) { Ok(*x) } else { Err(n.into()) }
+}
+fn testo(v: &Valori, n: &str) -> Result<String, String> {
+    if let Some(Valore::Testo(x)) = v.get(n) { Ok(x.trim().to_string()) } else { Err(n.into()) }
+}
+const PUNTI: [&str; 6] = ["LowTemp", "LowDuty", "MidTemp", "MidDuty", "HighTemp", "HighDuty"];
+
+impl Scheda for Asus {
+    fn regola(&mut self, tipo: u8) -> Result<Regola, String> {
+        let v = self.chiedi("GetFanPolicy", tipo, &[])?;
+        Ok(Regola { modo: testo(&v, "Mode")?, allarme: numero(&v, "LowLimit")?, profilo: testo(&v, "Profile")?, sorgente: if self.con_sorgente { Some(testo(&v, "Source")?) } else { None } })
+    }
+    fn metti_regola(&mut self, tipo: u8, r: &Regola) -> Result<(), String> {
+        let mut p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo(r.modo.clone())), ("LowLimit", Valore::Numero(r.allarme)), ("Profile", Valore::Testo(r.profilo.clone()))];
+        if let Some(s) = &r.sorgente {
+            p.push(("Source", Valore::Testo(s.clone())));
+        }
+        bene(self.c.chiama("SetFanPolicy", &p)?).map(|_| ())
+    }
+    fn curva(&mut self, tipo: u8, modo: &str) -> Result<Curva, String> {
+        let v = self.chiedi("GetManualFanCurve", tipo, &[("Mode", Valore::Testo(modo.into()))])?;
+        let mut c = [0; 6];
+        for (x, n) in c.iter_mut().zip(PUNTI) {
+            *x = u8::try_from(numero(&v, n)?).map_err(|_| n.to_string())?;
+        }
+        Ok(c)
+    }
+    fn metti_curva(&mut self, tipo: u8, modo: &str, c: &Curva) -> Result<(), String> {
+        let mut p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo(modo.into()))];
+        p.extend(PUNTI.iter().zip(c).map(|(n, v)| (*n, Valore::Numero((*v).into()))));
+        bene(self.c.chiama("SetManualFanCurve", &p)?).map(|_| ())
+    }
+    fn ricordo(&self, tipo: u8) -> Option<ComEra> {
+        serde_json::from_str(&crate::sistema::testo_di_registro(RICORDI, &tipo.to_string())?).ok()
+    }
+    fn ricorda(&mut self, tipo: u8, v: Option<&ComEra>) -> bool {
+        let t = v.map(|v| serde_json::to_string(v).unwrap_or_default());
+        crate::sistema::scrivi_registro(RICORDI, &tipo.to_string(), t.as_deref())
+    }
+}
+
+// ---------- il canale ----------
+
+const CANALE: &str = "AeroVentole-";
+
+/// La parte coi permessi: risponde finché Aero resta aperta, poi esce. Le ventole restano come sono.
+pub fn servi(nome: &str) -> i32 {
+    use std::os::windows::fs::OpenOptionsExt;
+    if !nome.strip_prefix(CANALE).is_some_and(|r| r.len() == 32 && r.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return 2;
+    }
+    // Chi sta dall'altra parte può sapere chi sono, non agire a mio nome.
+    const SOLO_IDENTITA: u32 = 0x0001_0000;
+    let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).security_qos_flags(SOLO_IDENTITA).open(format!(r"\\.\pipe\{nome}")) else { return 1 };
+    let Ok(mut scrivi) = f.try_clone() else { return 1 };
+    let mut scheda = Asus::apri();
+    for riga in BufReader::new(f).lines() {
+        let Some(l) = riga.ok().filter(|r| r.len() < 256).and_then(|r| serde_json::from_str::<Lavoro>(&r).ok()) else { return 0 };
+        let r = match &mut scheda {
+            Ok(s) => esegui(s, &l),
+            Err(_) => Risposta { errore: Some("vNonRisponde".into()), ..Default::default() },
+        };
+        if writeln!(scrivi, "{}", serde_json::to_string(&r).unwrap_or_default()).is_err() {
+            return 0;
+        }
+    }
+    0
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Quadro {
+    /// La parte coi permessi è qui e risponde.
+    pub aperta: bool,
+    pub in_corso: Option<Lavoro>,
+    pub ventole: Vec<Ventola>,
+    pub errore: Option<String>,
+}
+
+/// Il capo che sta nella finestra. Il filo nasce alla prima richiesta.
+#[derive(Default)]
+pub struct Maniglia {
+    posta: Option<Sender<Lavoro>>,
+    pub quadro: Arc<Mutex<Quadro>>,
+}
+impl Maniglia {
+    pub fn manda(&mut self, hwnd: isize, l: Lavoro, avvisa: impl Fn() + Send + 'static) {
+        self.quadro.lock().unwrap().in_corso = Some(l.clone());
+        if let Some(p) = &self.posta
+            && p.send(l.clone()).is_ok()
+        {
+            return;
+        }
+        let (posta, arrivo) = channel();
+        let quadro = self.quadro.clone();
+        // Si parte sempre col permesso e una lettura; ciò che si voleva fare viene dopo.
+        let _ = posta.send(Lavoro::Apri);
+        if l != Lavoro::Apri {
+            let _ = posta.send(l);
+        }
+        self.posta = Some(posta);
+        let _ = std::thread::Builder::new().name("Aero ventole".into()).spawn(move || {
+            let errore = filo(|cosa| crate::sistema::avvia_da_amministratore(hwnd, cosa), &arrivo, &quadro, &avvisa).err();
+            drop(arrivo);
+            *quadro.lock().unwrap() = Quadro { errore, ..Default::default() };
+            avvisa();
+        });
+    }
+}
+
+fn filo(avvia: impl FnOnce(&str) -> Option<windows::Win32::Foundation::HANDLE>, arrivo: &Receiver<Lavoro>, quadro: &Mutex<Quadro>, avvisa: &impl Fn()) -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+    use windows::Win32::System::Pipes::*;
+    use windows::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
+    use std::os::windows::io::FromRawHandle;
+    let guasto = || "vNonRisponde".to_string();
+    let mut caso = [0u8; 16];
+    unsafe { windows::Win32::Security::Cryptography::BCryptGenRandom(None, &mut caso, windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok().map_err(|_| guasto())?;
+    let nome = format!("{CANALE}{}", caso.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let via = crate::sistema::wide(&format!(r"\\.\pipe\{nome}"));
+    unsafe {
+        let canale = CreateNamedPipeW(windows::core::PCWSTR(via.as_ptr()), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, None);
+        if canale.is_invalid() {
+            return Err(guasto());
+        }
+        let file = std::fs::File::from_raw_handle(canale.0);
+        let aiuto = avvia(&format!("--ventole {nome}")).ok_or("bloccoNegato")?;
+        // Si aspetta che si presenti, e che sia proprio quella appena avviata.
+        let mut arrivata = false;
+        for _ in 0..300 {
+            let mut chi = 0;
+            let _ = ConnectNamedPipe(canale, None);
+            if GetNamedPipeClientProcessId(canale, &mut chi).is_ok() && chi != 0 {
+                arrivata = chi == GetProcessId(aiuto);
+                break;
+            }
+            if WaitForSingleObject(aiuto, 50) != WAIT_TIMEOUT {
+                break;
+            }
+        }
+        let _ = CloseHandle(aiuto);
+        let modo = PIPE_READMODE_BYTE | PIPE_WAIT;
+        if !arrivata || SetNamedPipeHandleState(canale, Some(&modo), None, None).is_err() {
+            return Err(guasto());
+        }
+        let mut scrivi = file.try_clone().map_err(|_| guasto())?;
+        let mut righe = BufReader::new(file).lines();
+        while let Ok(l) = arrivo.recv() {
+            quadro.lock().unwrap().in_corso = Some(l.clone());
+            writeln!(scrivi, "{}", serde_json::to_string(&l).unwrap_or_default()).map_err(|_| guasto())?;
+            let r: Risposta = righe.next().and_then(Result::ok).and_then(|r| serde_json::from_str(&r).ok()).ok_or_else(guasto)?;
+            *quadro.lock().unwrap() = Quadro { aperta: true, in_corso: None, ventole: r.ventole, errore: r.errore };
+            avvisa();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[derive(Clone)]
+    struct Finta {
+        v: BTreeMap<u8, (Regola, Curva)>,
+        ricordi: BTreeMap<u8, ComEra>,
+        /// Dice di sì e non cambia nulla.
+        bugiarda: bool,
+        senza_ricordi: bool,
+        scritture: usize,
+    }
+    fn finta() -> Finta {
+        let r = |a: u32, p: &str| Regola { modo: "PWM".into(), allarme: a, profilo: p.into(), sorgente: None };
+        Finta { v: [(0, (r(600, "STANDARD"), [20, 20, 70, 70, 75, 100])), (1, (r(200, "SILENT"), [40, 60, 60, 70, 70, 100]))].into(), ricordi: BTreeMap::new(), bugiarda: false, senza_ricordi: false, scritture: 0 }
+    }
+    impl Scheda for Finta {
+        fn regola(&mut self, t: u8) -> Result<Regola, String> { self.v.get(&t).map(|v| v.0.clone()).ok_or("manca".into()) }
+        fn metti_regola(&mut self, t: u8, r: &Regola) -> Result<(), String> {
+            assert!(self.ricordi.contains_key(&t), "si scrive solo dopo aver salvato com'era");
+            self.scritture += 1;
+            if !self.bugiarda { self.v.get_mut(&t).ok_or("manca")?.0 = r.clone(); }
+            Ok(())
+        }
+        fn curva(&mut self, t: u8, _: &str) -> Result<Curva, String> { self.v.get(&t).map(|v| v.1).ok_or("manca".into()) }
+        fn metti_curva(&mut self, t: u8, _: &str, c: &Curva) -> Result<(), String> {
+            self.scritture += 1;
+            let v = self.v.get_mut(&t).ok_or("manca")?;
+            if v.0.profilo != MANUALE { return Err("solo manuale".into()); }
+            if !self.bugiarda { v.1 = *c; }
+            Ok(())
+        }
+        fn ricordo(&self, t: u8) -> Option<ComEra> { self.ricordi.get(&t).cloned() }
+        fn ricorda(&mut self, t: u8, v: Option<&ComEra>) -> bool {
+            if self.senza_ricordi { return false; }
+            match v { Some(v) => self.ricordi.insert(t, v.clone()), None => self.ricordi.remove(&t) };
+            true
+        }
+    }
+
+    #[test]
+    fn ogni_curva_di_aero_e_sicura() {
+        for t in TIPI {
+            for v in 0..=255u8 {
+                let c = curva_da(t, v);
+                assert!(sicura(t, &c), "{t} {v} {c:?}");
+            }
+        }
+        assert_eq!((curva_da(0, 0), curva_da(1, 0), curva_da(0, 100)), ([40, 20, 60, 56, 75, 100], [40, 60, 60, 78, 75, 100], [40, 100, 60, 100, 75, 100]));
+        for (t, c) in [(4, curva_da(0, 50)), (0, [40, 10, 60, 50, 75, 100]), (1, [40, 30, 60, 70, 75, 100]), (0, [40, 50, 60, 40, 75, 100]), (0, [40, 50, 60, 60, 85, 100]), (0, [60, 50, 40, 60, 75, 100]), (0, [40, 50, 60, 60, 75, 90])] {
+            assert!(!sicura(t, &c), "{t} {c:?}");
+        }
+    }
+    #[test]
+    fn si_regola_e_si_rimette_com_era() {
+        let (prima, mut s) = (finta(), finta());
+        let r = esegui(&mut s, &Lavoro::Apri);
+        assert_eq!((r.ventole.len(), r.errore, s.scritture), (2, None, 0), "aprire legge soltanto");
+        let r = esegui(&mut s, &Lavoro::Metti(0, 35));
+        assert_eq!((r.errore, r.ventole[0].nostra, r.ventole[0].curva, r.ventole[1].nostra), (None, true, Some(curva_da(0, 35)), false));
+        assert_eq!(s.v[&0].0.allarme, 600, "l'allarme resta il suo");
+        // Cambiare ancora non perde com'era prima di Aero.
+        esegui(&mut s, &Lavoro::Metti(0, 80));
+        let r = esegui(&mut s, &Lavoro::Rimetti(0));
+        assert_eq!((r.errore, r.ventole[0].nostra), (None, false));
+        assert!(s.v == prima.v && s.ricordi.is_empty(), "profilo, allarme e curva di prima");
+    }
+    #[test]
+    fn se_la_scheda_non_accetta_torna_tutto_com_era() {
+        let mut s = finta();
+        s.bugiarda = true;
+        assert_eq!(esegui(&mut s, &Lavoro::Metti(1, 70)).errore.as_deref(), Some("vErrore"));
+        assert!(s.v == finta().v && s.ricordi.is_empty());
+        // Senza poter salvare com'era non si scrive nulla.
+        let mut s = finta();
+        s.senza_ricordi = true;
+        assert_eq!((esegui(&mut s, &Lavoro::Metti(0, 50)).errore.as_deref(), s.scritture), (Some("vErrore"), 0));
+        // Una ventola che non c'è, e la pompa.
+        let mut s = finta();
+        assert_eq!(esegui(&mut s, &Lavoro::Metti(3, 50)).errore.as_deref(), Some("vNonRisponde"));
+        assert_eq!((esegui(&mut s, &Lavoro::Metti(4, 50)).errore.as_deref(), esegui(&mut s, &Lavoro::Rimetti(4)).errore.as_deref(), s.scritture), (Some("valori"), Some("valori"), 0));
+        s.v.clear();
+        assert_eq!(esegui(&mut s, &Lavoro::Apri).errore.as_deref(), Some("vNessuna"));
+    }
+    #[test]
+    fn una_scelta_fatta_nel_bios_diventa_il_nuovo_com_era() {
+        let mut s = finta();
+        esegui(&mut s, &Lavoro::Metti(0, 35));
+        // Qualcuno entra nel BIOS e sceglie un altro profilo.
+        s.v.get_mut(&0).unwrap().0.profilo = "TURBO".into();
+        assert!(!leggi(&mut s)[0].nostra);
+        esegui(&mut s, &Lavoro::Metti(0, 50));
+        esegui(&mut s, &Lavoro::Rimetti(0));
+        assert_eq!(s.v[&0].0.profilo, "TURBO");
+    }
+    /// Il giro intero con l'altra parte vera, ma senza i permessi: risponde, e dice che la scheda non si lascia leggere.
+    #[test]
+    fn il_canale_va_e_torna() {
+        let (posta, arrivo) = channel();
+        posta.send(Lavoro::Apri).unwrap();
+        posta.send(Lavoro::Rimetti(9)).unwrap();
+        drop(posta);
+        let (quadro, giri) = (Mutex::new(Quadro::default()), std::sync::atomic::AtomicUsize::new(0));
+        let avvia = |cosa: &str| {
+            let nome = cosa.strip_prefix("--ventole ").unwrap().to_string();
+            std::thread::spawn(move || servi(&nome));
+            Some(unsafe { windows::Win32::System::Threading::GetCurrentProcess() })
+        };
+        filo(avvia, &arrivo, &quadro, &|| { giri.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }).unwrap();
+        let q = quadro.lock().unwrap().clone();
+        assert!(q.aperta && q.in_corso.is_none() && q.errore.is_some(), "{q:?}");
+        assert_eq!(giri.into_inner(), 2);
+        // Permesso negato: lo si dice, e non resta niente in sospeso.
+        let (posta, arrivo) = channel();
+        posta.send(Lavoro::Apri).unwrap();
+        assert_eq!(filo(|_| None, &arrivo, &Mutex::new(Quadro::default()), &|| {}), Err("bloccoNegato".into()));
+    }
+    #[test]
+    fn il_canale_accetta_solo_il_suo_nome() {
+        for n in ["", "altro", "AeroVentole-", "AeroVentole-zz", r"AeroVentole-..\..\x"] {
+            assert_eq!(servi(n), 2, "{n}");
+        }
+        assert_eq!(servi(&format!("{CANALE}{}", "0".repeat(32))), 1, "nessuno dall'altra parte");
+    }
+}

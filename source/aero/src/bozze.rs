@@ -130,6 +130,9 @@ pub struct Archivio {
     /// ricorda: dopo aver dormito torna sempre alla sua memoria.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<bool>,
+    /// Il tempo del BHOP in millisecondi. Il mouse lo dimentica a ogni sonno: lo ricorda Aero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bhop: Option<u16>,
 }
 
 impl Archivio {

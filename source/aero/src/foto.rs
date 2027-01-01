@@ -4,6 +4,7 @@
 
 use crate::app::App;
 use crate::gfx::{Rett, rett};
+use crate::mouse::Tinta;
 use crate::ui::Ui;
 use std::path::{Path, PathBuf};
 
@@ -50,16 +51,36 @@ pub struct Trovate {
 }
 
 impl App {
+    /// Il colore da mostrare: quello scelto a mano, se no quello che dice il mouse.
+    pub fn tinta_mouse(&self, modello: &str) -> Tinta {
+        match self.pref.mouse_color.as_str() {
+            "black" => return Tinta::Nero,
+            "white" => return Tinta::Bianco,
+            "magenta" => return Tinta::Magenta,
+            _ => {}
+        }
+        self.mouse().filter(|m| m.modello == modello).or_else(|| self.q.mouse.iter().find(|m| m.modello == modello)).map_or(Tinta::Ignota, |m| m.tinta)
+    }
+    /// Se il guscio che si vede è chiaro: dice di che colore scriverci sopra. Nulla quando segue lo stile.
+    pub fn guscio_chiaro(&self, modello: &str) -> Option<bool> {
+        match self.tinta_mouse(modello) {
+            Tinta::Ignota => None,
+            t => Some(matches!(t, Tinta::Bianco | Tinta::Lilla | Tinta::Menta)),
+        }
+    }
     /// La foto di un mouse: prima nelle cartelle `foto` accanto ad Aero e fra i suoi dati, poi fra i file di G HUB.
     pub fn foto_mouse(&mut self, modello: &str) -> Option<PathBuf> {
         if !self.pref.real_images || self.senza_foto {
             return None;
         }
-        if !self.foto.mouse.contains_key(modello) {
-            let f = self.cartelle_foto.iter().map(|c| c.join(format!("{modello}.png"))).find(|p| e_png(p)).or_else(|| mouse(&programmi(), modello));
-            self.foto.mouse.insert(modello.into(), f);
+        // Una foto vale per il suo colore: `superlight2-white.png` per il bianco, senza altro nel nome per il nero.
+        let colore = match self.tinta_mouse(modello) { Tinta::Ignota | Tinta::Nero => "", Tinta::Bianco => "-white", Tinta::Magenta => "-magenta", Tinta::Blu => "-blue", Tinta::Lilla => "-lilac", Tinta::Menta => "-mint" };
+        let chi = format!("{modello}{colore}");
+        if !self.foto.mouse.contains_key(&chi) {
+            let f = self.cartelle_foto.iter().map(|c| c.join(format!("{chi}.png"))).find(|p| e_png(p)).or_else(|| mouse(&programmi(), &chi));
+            self.foto.mouse.insert(chi.clone(), f);
         }
-        self.foto.mouse[modello].clone()
+        self.foto.mouse[&chi].clone()
     }
     /// In un riquadro piccolo basta una foto piccola: quelle grandi si leggono solo dove servono.
     pub fn alta_foto(&self, piena: u32) -> u32 {
@@ -89,6 +110,8 @@ impl App {
     pub fn figura_mouse(&mut self, ui: &mut Ui, modello: &str, x: f32, y: f32, s: f32, luci: [f32; 5], o: f32) {
         let tema = ui.tema;
         let conosciuto = modello == "superlight2";
+        let (tinta, giro) = (self.tinta_mouse(modello), self.giro_rotella);
+        let altro = match modello { "g305" => Some(0), "g502" => Some(1), _ => None };
         if let Some(f) = self.foto_mouse(modello)
             && let Some((l, a)) = ui.t.misure_foto(&f, self.alta_foto(1500))
         {
@@ -98,13 +121,16 @@ impl App {
             ui.t.foto(&f, self.alta_foto(1500), r, o);
             if conosciuto {
                 ui.t.luci_mouse(x, y, s, &tema, luci, 0.45 * o);
+                ui.t.rotella_in_foto(altro, x, y, s, giro.0, (giro.1.abs() / 3.).min(1.) * o);
             }
+        } else if let Some(n) = altro {
+            if self.pref.real_images { ui.t.mouse_altro_vero(n, x, y, s, &tema, luci, o, tinta, giro.0) } else { ui.t.mouse_altro(n, x, y, s, &tema, luci, o, tinta, giro.0) }
         } else if !conosciuto {
             ui.t.sagoma(x, y, s, &tema, o);
         } else if self.pref.real_images {
-            ui.t.mouse_vero(x, y, s, &tema, luci, o);
+            ui.t.mouse_vero(x, y, s, &tema, luci, o, tinta, giro.0);
         } else {
-            ui.t.mouse(x, y, s, &tema, luci, o);
+            ui.t.mouse(x, y, s, &tema, luci, o, tinta, giro.0);
         }
     }
 

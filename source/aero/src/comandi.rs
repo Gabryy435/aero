@@ -41,6 +41,8 @@ pub enum Cmd {
     Trasferisci,
     /// Di nuovo i primi passi nella Home.
     Guida,
+    /// Il colore del mouse, scelto a mano.
+    ColoreMouse(usize),
 }
 
 pub struct Voce {
@@ -266,14 +268,24 @@ impl App {
                 e(Cmd::Effetto(i), t(&format!("keyboard.{n}")).into(), t("effetto"), "", self.quadro_luci.luce > 0 && self.quadro_luci.effetto == i);
             }
         }
-        for (i, n) in crate::impostazioni::PAGINE.iter().enumerate() {
+        for (i, n) in crate::impostazioni::PAGINE.iter().enumerate().filter(|p| p.0 != 4 || self.scheda.is_some()) {
             e(Cmd::Pagina(i), t(n).into(), t("impostazioni"), "", self.sezione == Sezione::Impostazioni && self.pagina_imp == i);
         }
         e(Cmd::Disposizione, t("layout").into(), t("aspetto"), "", false);
         e(Cmd::Trasferisci, t("trasferimento").into(), "G HUB, Armoury Crate", "", false);
         e(Cmd::Guida, t("guidaTitolo").into(), "Aero", "", false);
+        for (i, n) in ["bloccaGhub", "bloccaArmoury"].into_iter().enumerate() {
+            if self.blocchi.0[i] != crate::blocca::Stato::Assente {
+                e(Cmd::Pagina(2), t(n).into(), t("generali"), "", false);
+            }
+        }
         for (i, n) in EDIZIONI.iter().enumerate() {
             e(Cmd::Edizione(i), self.pref.nome_edizione(n, self.scuro), t("edizione"), "", self.pref.edition == *n);
+        }
+        if self.mouse().is_some() {
+            for (i, (c, n)) in crate::impostazioni::COLORI_MOUSE.iter().enumerate() {
+                e(Cmd::ColoreMouse(i), format!("{}: {}", t("coloreMouse"), t(n)), t("aspetto"), "", self.pref.mouse_color == *c);
+            }
         }
         for (i, n) in MODI.iter().enumerate() {
             e(Cmd::Modo(i), t(&format!("m_{n}")).into(), t("modalita"), "", self.pref.mode == *n);
@@ -292,7 +304,7 @@ impl App {
                     Cmd::Luci(i) => t(["trovaLuci", "trovaGioco", "trovaAura"][i]).into(),
                     Cmd::Effetto(_) => t("trovaLuci").into(),
                     Cmd::Guida => t("trovaGuida").into(),
-                    Cmd::Pagina(i) => t(["trovaAspetto", "trasparenza", "trovaGenerali", "lingua"][i]).into(),
+                    Cmd::Pagina(i) => t(["trovaAspetto", "trasparenza", "trovaGenerali", "lingua", "trovaScheda"][i]).into(),
                     Cmd::Vai(Sezione::Sensibilita) => t("trovaDpi").into(),
                     Cmd::Vai(Sezione::Pulsanti) => t("trovaPulsanti").into(),
                     Cmd::Vai(Sezione::Profili) => t("trovaProfili").into(),
@@ -374,6 +386,7 @@ impl App {
                 self.pagina_imp = i;
                 self.ritrova_pagina();
             }
+            Cmd::ColoreMouse(i) => self.cambia_pref(|p| p.mouse_color = crate::impostazioni::COLORI_MOUSE[i].0.into()),
             Cmd::Guida => {
                 self.vai(Sezione::Home);
                 self.cambia_pref(|p| (p.first_steps, p.steps_done) = (true, vec![]));

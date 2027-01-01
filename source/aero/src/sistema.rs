@@ -8,8 +8,50 @@ use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::*;
 use windows::core::{PCWSTR, w};
 
+/// Un programma dentro la cartella di Windows, col percorso intero: cercarlo per nome troverebbe prima un file messo accanto ad Aero.
+pub fn di_sistema(nome: &str) -> Option<std::path::PathBuf> {
+    let mut b = [0u16; 260];
+    let n = unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut b)) } as usize;
+    (n > 0 && n < b.len()).then(|| std::path::PathBuf::from(String::from_utf16_lossy(&b[..n])).join(nome))
+}
+
 pub fn wide(t: &str) -> Vec<u16> {
     t.encode_utf16().chain([0]).collect()
+}
+
+/// Avvia un'altra Aero coi permessi di amministratore, con la domanda di Windows. Nulla se la risposta è no.
+pub fn avvia_da_amministratore(hwnd: isize, cosa: &str) -> Option<HANDLE> {
+    use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let (io, cosa) = (wide(&std::env::current_exe().ok()?.to_string_lossy()), wide(cosa));
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC, hwnd: windows::Win32::Foundation::HWND(hwnd as _), lpVerb: w!("runas"),
+        lpFile: PCWSTR(io.as_ptr()), lpParameters: PCWSTR(cosa.as_ptr()), ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut i) }.ok()?;
+    (!i.hProcess.is_invalid()).then_some(i.hProcess)
+}
+
+/// Un testo del registro valido per tutto il PC.
+pub fn testo_di_registro(chiave: &str, nome: &str) -> Option<String> {
+    let (c, k, mut b, mut n) = (wide(chiave), wide(nome), [0u16; 1024], 2048u32);
+    unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(c.as_ptr()), PCWSTR(k.as_ptr()), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut n)) }.ok().ok()?;
+    Some(String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1)]))
+}
+/// Lo scrive, o lo toglie. Ci riesce solo un amministratore.
+pub fn scrivi_registro(chiave: &str, nome: &str, v: Option<&str>) -> bool {
+    let (c, k) = (wide(chiave), wide(nome));
+    unsafe {
+        match v {
+            Some(v) => {
+                let v = wide(v);
+                RegSetKeyValueW(HKEY_LOCAL_MACHINE, PCWSTR(c.as_ptr()), PCWSTR(k.as_ptr()), REG_SZ.0, Some(v.as_ptr().cast()), (v.len() * 2) as u32).is_ok()
+            }
+            None => {
+                let e = RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, PCWSTR(c.as_ptr()), PCWSTR(k.as_ptr()));
+                e.is_ok() || e == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND
+            }
+        }
+    }
 }
 
 const TESTO_UNICODE: u32 = 13;
@@ -239,8 +281,9 @@ pub fn chiudi_processi(nomi: &[&str]) -> (usize, usize) {
 pub fn chiudi_da_amministratore(p: Programma) -> i32 {
     use std::os::windows::process::CommandExt;
     for servizio in p.servizi() {
+        let Some(sc) = di_sistema("sc.exe") else { continue };
         // 0x08000000: senza far comparire una finestra nera.
-        let _ = std::process::Command::new("sc.exe").args(["stop", servizio]).creation_flags(0x0800_0000).status();
+        let _ = std::process::Command::new(sc).args(["stop", servizio]).creation_flags(0x0800_0000).status();
     }
     for _ in 0..3 {
         std::thread::sleep(std::time::Duration::from_millis(600));

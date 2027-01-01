@@ -24,7 +24,7 @@ pub const GRUPPI: [Gruppo; 7] = [
     Gruppo { chiave: "profili", voci: &[("memoria", true), ("profiliPc", true), ("assegnazioni", true)] },
     Gruppo { chiave: "info", voci: &[("infoCollegati", true), ("consumoTitolo", true), ("infoDati", true), ("infoVersione", true), ("infoDispositivi", true), ("infoPc", true)] },
     Gruppo { chiave: "barra", voci: &[("informazioni", true), ("home", false), ("impostazioni", false)] },
-    Gruppo { chiave: "imp", voci: &[("aspetto", false), ("vetroNome", false), ("generali", false), ("lingua", false)] },
+    Gruppo { chiave: "imp", voci: &[("aspetto", false), ("vetroNome", false), ("generali", false), ("lingua", false), ("schedaMadre", false)] },
 ];
 
 /// I pezzi che si mostrano o no, senza un ordine.

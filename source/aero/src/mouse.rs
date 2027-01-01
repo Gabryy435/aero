@@ -21,6 +21,10 @@ const FREQUENZA: u16 = 0x8060;
 const FREQUENZA_ESTESA: u16 = 0x8061;
 const LUCI: u16 = 0x8070;
 const PROFILI: u16 = 0x8100;
+/// Il primo scatto della rotella non conta, se non ne segue un altro entro un tempo scelto.
+const BHOP: u16 = 0x80e0;
+/// Il tempo del BHOP in millisecondi, a passi di cento. Zero vuol dire spento.
+pub const BHOP_TEMPI: (u16, u16) = (100, 1000);
 
 pub type Esito<T> = Result<T, String>;
 
@@ -171,6 +175,43 @@ pub struct Zona {
     pub rgb: [u8; 3],
 }
 
+/// Di che colore è il guscio, come lo dice il mouse stesso. `Ignota`: non lo dice, o dice un colore che Aero non conosce.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Tinta {
+    #[default]
+    Ignota,
+    Nero,
+    Bianco,
+    Magenta,
+    Blu,
+    Lilla,
+    Menta,
+}
+impl Tinta {
+    /// La variante dello stesso modello: un numero che il mouse dà insieme alla sua identità.
+    fn da(modello: &str, variante: u8) -> Self {
+        match (modello, variante) {
+            ("superlight2", 0 | 3) | ("g305", 0 | 1) | ("g502", 0) => Self::Nero,
+            ("superlight2", 1 | 5) | ("g305", 2 | 3 | 12 | 13) => Self::Bianco,
+            ("superlight2", 2 | 7) => Self::Magenta,
+            ("g305", 4 | 5) => Self::Blu,
+            ("g305", 6 | 7) => Self::Lilla,
+            ("g305", 10 | 11) => Self::Menta,
+            _ => Self::Ignota,
+        }
+    }
+}
+
+/// Quante ore restano, coi consumi che Logitech dichiara per ogni frequenza. Solo per chi li dichiara.
+pub fn ore_rimaste(modello: &str, batteria: u8, frequenza: u8) -> Option<u32> {
+    const MILLIWATT: [f32; 7] = [7.524, 8.157, 9.424, 11.490, 19.744, 30.081, 56.012];
+    const MILLIWATTORA: f32 = 1060.;
+    if modello != "superlight2" {
+        return None;
+    }
+    Some((f32::from(batteria) / 100. * MILLIWATTORA / MILLIWATT.get(usize::from(frequenza))?).round() as u32)
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Letto {
     pub nome: String,
@@ -198,6 +239,8 @@ pub struct Dispositivo<C> {
     freq: u16,
     batt: u16,
     pub ha_memoria: bool,
+    pub ha_bhop: bool,
+    pub tinta: Tinta,
     pub memoria_ok: bool,
     pub posti: u8,
     pub letto: Letto,
@@ -221,7 +264,7 @@ impl<C: Canale> Dispositivo<C> {
     fn vuoto(c: C) -> Self {
         Self {
             c, funzioni: HashMap::new(), id: String::new(), modello: "", collegamento: Collegamento::Ricevitore, dpis: Arc::default(),
-            frequenze: vec![], ha_lod: false, y_separato: false, dpi: 0, freq: 0, batt: 0, ha_memoria: false, memoria_ok: false, posti: 0,
+            frequenze: vec![], ha_lod: false, y_separato: false, dpi: 0, freq: 0, batt: 0, ha_memoria: false, ha_bhop: false, tinta: Tinta::Ignota, memoria_ok: false, posti: 0,
             letto: Letto::default(), memoria: None, attivo: 0, zone: vec![], ultima_scrittura: None, ascolto: None,
         }
     }
@@ -274,6 +317,7 @@ impl<C: Canale> Dispositivo<C> {
         d.id = connessione.into();
         if d.ha(IDENTITA)? {
             let r = d.chiama(IDENTITA, 0, &[])?;
+            d.tinta = r.get(13).map_or(Tinta::Ignota, |&v| Tinta::da(d.modello, v));
             if let Some(u) = r.get(1..5).filter(|u| u.iter().any(|&b| b != 0) && u.iter().any(|&b| b != 255)) {
                 d.id = format!("{}:{}", d.modello, u.iter().map(|b| format!("{b:02X}")).collect::<String>());
             }
@@ -284,6 +328,8 @@ impl<C: Canale> Dispositivo<C> {
             return Err("nonSupportato".into());
         }
         d.ha_memoria = d.ha(PROFILI)?;
+        // Arrivato con un aggiornamento del mouse: chi non ce l'ha non vede l'opzione.
+        d.ha_bhop = d.ha(BHOP)?;
         if d.ha_memoria {
             let i = d.chiama(PROFILI, 0, &[])?;
             d.posti = byte(&i, 3)?;
@@ -426,6 +472,16 @@ impl<C: Canale> Dispositivo<C> {
         esito
     }
 
+    /// Vale finché comanda l'app e non tocca la memoria del mouse. Zero lo spegne.
+    pub fn imposta_bhop(&mut self, ms: u16) -> Esito<()> {
+        if !self.ha_bhop || (ms != 0 && (!(BHOP_TEMPI.0..=BHOP_TEMPI.1).contains(&ms) || !ms.is_multiple_of(100))) {
+            return Err("valori".into());
+        }
+        if self.ha_memoria && self.letto.modalita != 2 {
+            return Err("modalita".into());
+        }
+        self.chiama(BHOP, 0x20, &[(ms / 10) as u8]).map(|_| ())
+    }
     pub fn imposta_modalita(&mut self, modalita: u8) -> Esito<()> {
         if !self.ha_memoria {
             return Err("nonSupportato".into());
@@ -758,6 +814,9 @@ pub mod prove {
         muto_dopo: bool,
         muto: bool,
         pub scritture: usize,
+        pub variante: u8,
+        /// Ogni tempo ricevuto per il BHOP, in centesimi di secondo.
+        pub bhop: Vec<u8>,
     }
 
     impl Finto {
@@ -771,7 +830,7 @@ pub mod prove {
             Self {
                 dpi: 1230, lod: 2, freq: 5, modo: 2, attivo: 0, batteria: [74, 4, 0, 0],
                 settori: HashMap::from([(0, indice), (1, settore([800, 1200, 1600, 2400, 3200], 0, 3, "Profilo 1")), (5, settore([1230, 0, 0, 0, 0], 0, 5, "default"))]),
-                scrivi: None, ignora_dpi: false, ignora_freq: false, corrompi: false, muto_dopo: false, muto: false, scritture: 0,
+                scrivi: None, ignora_dpi: false, ignora_freq: false, corrompi: false, muto_dopo: false, muto: false, scritture: 0, variante: 0, bhop: vec![],
             }
         }
         /// Come il mouse vero dopo aver dormito: di nuovo sulla sua memoria, coi valori del profilo.
@@ -791,11 +850,15 @@ pub mod prove {
             let [a, b] = self.dpi.to_be_bytes();
             let mut r = match (i, f) {
                 (0, 0) => vec![match u16::from_be_bytes([d[0], d[1]]) {
-                    NOME => 1, IDENTITA => 2, DPI_ESTESO => 3, FREQUENZA_ESTESA => 4, BATTERIA_UNICA => 5, PROFILI => 6, _ => 0,
+                    NOME => 1, IDENTITA => 2, DPI_ESTESO => 3, FREQUENZA_ESTESA => 4, BATTERIA_UNICA => 5, PROFILI => 6, BHOP => 7, _ => 0,
                 }],
                 (1, 0) => vec![7],
                 (1, 0x10) => b"PRO X 2".to_vec(),
-                (2, 0) => vec![0, 0xd2, 0x1c, 0xab, 0xea],
+                (2, 0) => vec![2, 0xd2, 0x1c, 0xab, 0xea, 0, 0x0c, 0x40, 0xa9, 0xc0, 0x9b, 0, 0, self.variante, 1],
+                (7, 0x20) => {
+                    self.bhop.push(d[0]);
+                    vec![]
+                }
                 (3, 0x10) => vec![0, 0, 3],
                 (3, 0x20) => vec![0, 0, 0, 0, 100, 0xe0, 10, 0xab, 0xe0, 0, 0, 0, 0, 0, 0, 0],
                 (3, 0x50) => vec![0, a, b, 0, 0, a, b, 0, 0, self.lod],
@@ -864,6 +927,24 @@ pub mod prove {
         c
     }
 
+    #[test]
+    fn colore_ore_e_bhop() {
+        for (v, t) in [(0, Tinta::Nero), (1, Tinta::Bianco), (2, Tinta::Magenta), (6, Tinta::Ignota)] {
+            let mut f = Finto::nuovo();
+            f.variante = v;
+            assert_eq!(f.aperto().tinta, t);
+        }
+        // Le ore di Logitech al cento per cento: novantadue a 1000 Hz, diciannove a 8000.
+        assert_eq!([3, 4, 5, 6].map(|f| ore_rimaste("superlight2", 100, f)), [Some(92), Some(54), Some(35), Some(19)]);
+        assert_eq!((ore_rimaste("superlight2", 0, 3), ore_rimaste("g305", 80, 3), ore_rimaste("g502", 80, 3)), (Some(0), None, None));
+        let mut d = Finto::nuovo().aperto();
+        assert!(d.ha_bhop);
+        for ms in [300, 1000, 0] { d.imposta_bhop(ms).unwrap(); }
+        assert!([50, 150, 1100].iter().all(|ms| d.imposta_bhop(*ms).is_err()), "solo i tempi che il mouse accetta");
+        assert_eq!((d.c.bhop.clone(), d.c.scritture), (vec![30, 100, 0], 0), "centesimi di secondo, e niente in memoria");
+        d.letto.modalita = 1;
+        assert_eq!(d.imposta_bhop(300), Err("modalita".into()));
+    }
     #[test]
     fn lettura_del_superlight() {
         let mut d = Finto::nuovo().aperto();
@@ -985,6 +1066,7 @@ pub mod prove {
             match collega(&p, || {}) {
                 Ok(mut d) => {
                     println!("{:04X} {} {:?}", p.prodotto, d.id, d.letto);
+                    println!("identità {:02X?}, BHOP all'indice {:?}", d.chiama(IDENTITA, 0, &[]), d.indice(0x80e0));
                     println!("DPI {}..{} ({}), 1100: {}, frequenze {:?}, lod {}, y separato {}", d.dpis[0], d.dpis[d.dpis.len() - 1], d.dpis.len(), d.dpis.contains(&1100), d.frequenze, d.ha_lod, d.y_separato);
                     println!("memoria {:?} attivo {} {:?}", d.leggi_memoria(), d.attivo, d.memoria.iter().flatten().map(|s| (s.settore, s.abilitato, s.nome.clone())).collect::<Vec<_>>());
                     if d.freq == FREQUENZA_ESTESA {

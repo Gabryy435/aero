@@ -203,8 +203,11 @@ pub fn togli_file(d: &Path) -> Result<(), Guaio> {
 }
 /// La stessa cosa col permesso di Windows: una copia di questo programma fa solo quella e si chiude.
 fn da_amministratore(hwnd: isize, cosa: &str, d: &Path) -> Result<(), Guaio> {
-    let exe = wide(&std::env::current_exe().map_err(|e| spiega(&e))?.to_string_lossy());
-    let riga = wide(&format!("{cosa} \"{}\"", d.display().to_string().trim_end_matches('\\')));
+    let io = std::env::current_exe().map_err(|e| spiega(&e))?;
+    riavvia_da_amministratore(hwnd, &io, &format!("{cosa} \"{}\"", d.display().to_string().trim_end_matches('\\')))
+}
+fn riavvia_da_amministratore(hwnd: isize, exe: &Path, riga: &str) -> Result<(), Guaio> {
+    let (exe, riga) = (wide(&exe.to_string_lossy()), wide(riga));
     let mut i = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC, hwnd: HWND(hwnd as _), lpVerb: w!("runas"), lpFile: PCWSTR(exe.as_ptr()), lpParameters: PCWSTR(riga.as_ptr()), ..Default::default() };
     let mut c = 1;
     unsafe {
@@ -331,6 +334,14 @@ fn avvio_di(p: &Posto, d: &Path) -> bool {
 
 pub fn disinstalla(p: &Posto, d: &Path, anche_dati: bool, hwnd: isize) -> Result<(), Guaio> {
     spegni(d)?;
+    // Se Aero teneva chiusi G HUB o Armoury Crate, prima di andarsene li rimette com'erano. Se il permesso non arriva si toglie lo stesso.
+    if hwnd != 0 {
+        use crate::sistema::Programma::{Armoury, Ghub};
+        if [Ghub, Armoury].into_iter().any(|p| crate::blocca::stato(p) == crate::blocca::Stato::Bloccato) {
+            let _ = riavvia_da_amministratore(hwnd, &d.join(AERO), "--sblocca tutti");
+        }
+        crate::blocca::voce_di_avvio(Ghub, false);
+    }
     forse_da_amministratore(hwnd, "--togli", d, togli_file)?;
     for l in [&p.menu, &p.desktop] {
         scollega(&l.join("Aero.lnk"), d);

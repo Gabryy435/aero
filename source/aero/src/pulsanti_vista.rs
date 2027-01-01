@@ -149,7 +149,12 @@ impl App {
         let scala = s;
         let (cx, disegnato) = (l / 2., m.modello == "superlight2");
         // I punti delle linee cadono sul mouse: su quello nero devono essere chiari anche col tema chiaro.
-        let punto = if self.pref.real_images && !tema.scuro { crate::tema::Colore::hex(0xf4f5f7) } else { tema.testo };
+        let punto = match self.guscio_chiaro(m.modello) {
+            Some(true) => crate::tema::Colore::hex(0x14171a),
+            Some(false) => crate::tema::Colore::hex(0xf4f5f7),
+            None if self.pref.real_images && !tema.scuro => crate::tema::Colore::hex(0xf4f5f7),
+            None => tema.testo,
+        };
         let elenco = voci(m.modello);
         let testi: Vec<String> = elenco.iter().map(|v| self.funzione(v.id)).collect();
         let fisici: Vec<&str> = elenco.iter().map(|v| if c_e(v.fisico) { t(v.fisico) } else { v.fisico }).collect();
@@ -239,13 +244,17 @@ impl App {
         // Il DPI che il mouse sta usando adesso, sul palmo.
         // Su una foto o sul mouse realistico i numeri stanno dove la plastica è libera, e sono chiari: il mouse è nero.
         let foto = self.foto_mouse(m.modello).is_some();
-        let nero = foto || (self.pref.real_images && disegnato);
+        let chiaro_vero = self.guscio_chiaro(m.modello);
+        let nero = match chiaro_vero { Some(c) => !c && (foto || self.pref.real_images || !tema.scuro), None => foto || (self.pref.real_images && disegnato) };
+        let bianco = chiaro_vero == Some(true) && (foto || self.pref.real_images || tema.scuro);
         let palmo = match (foto, m.modello) {
             (true, "g502") => y0 + 106. * s - 28.,
             (true, _) => y0 + 74.5 * s - 28.,
             _ => y0 + 88.8 * s,
         }.round();
-        let (chiaro, tenue) = if nero { (crate::tema::Colore::hex(0xf4f5f7), crate::tema::Colore::hex(0xb4b8be)) } else { (tema.testo, tema.secondario) };
+        // Sui gusci colorati il grigio non si leggerebbe: lì anche le unità sono quasi bianche.
+        let acceso = matches!(self.tinta_mouse(m.modello), crate::mouse::Tinta::Magenta | crate::mouse::Tinta::Blu);
+        let (chiaro, tenue) = if nero || acceso { (crate::tema::Colore::hex(0xf4f5f7), crate::tema::Colore::hex(if acceso { 0xf4f5f7 } else { 0xb4b8be })) } else if bianco { (crate::tema::Colore::hex(0x14171a), crate::tema::Colore::hex(0x474f56)) } else { (tema.testo, tema.secondario) };
         if m.assente.is_none() && self.pref.layout.si("dpi") {
             let y = palmo;
             let n = numero(m.letto.x);

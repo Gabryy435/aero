@@ -21,6 +21,18 @@ mod aura_host;
 #[path = "../aura_protocol.rs"]
 #[allow(dead_code)]
 mod aura_protocol;
+#[path = "../blocca.rs"]
+#[allow(dead_code)]
+mod blocca;
+#[path = "../scheda_madre.rs"]
+#[allow(dead_code)]
+mod scheda_madre;
+#[path = "../ventole.rs"]
+#[allow(dead_code)]
+mod ventole;
+#[path = "../wmi.rs"]
+#[allow(dead_code)]
+mod wmi;
 #[path = "../blocchi.rs"]
 #[allow(dead_code)]
 mod blocchi;

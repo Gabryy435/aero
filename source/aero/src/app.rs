@@ -128,6 +128,13 @@ pub enum Effetto {
     Aggiorna(crate::aggiorna::Lavoro),
     /// Chiude G HUB o Armoury Crate; `true` chiede a Windows i permessi di amministratore.
     Termina(crate::sistema::Programma, bool),
+    /// Tenerlo chiuso anche dopo il riavvio, oppure rimettere tutto com'era.
+    Blocca(crate::sistema::Programma, bool),
+    /// Una delle combinazioni di Windows.
+    Energia(usize),
+    Ventole(crate::ventole::Lavoro),
+    /// La pagina di assistenza della scheda madre, nel browser.
+    SitoAsus,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +161,13 @@ pub struct App {
     pub arresto_preso: bool,
     /// L'istante dell'ultima immagine, per chi deve dare un avviso senza averla davanti.
     pub adesso: f64,
+    /// Gli scatti della rotella visti finora, in su positivi, e a che punto è il disegno: dove sta e quanto corre.
+    pub scatti_rotella: f32,
+    pub giro_rotella: (f32, f32),
+    /// Il tempo del BHOP da rimettere quando lo si riaccende.
+    pub bhop_scelto: u16,
+    /// Quando si è cambiato stile l'ultima volta.
+    ultimo_stile: f64,
     /// Quanto è largo il riquadro del disegno nella Home, uguale per tutte le schede.
     pub largo_quadro: f32,
     /// Fino a quando la seconda scelta del tasto sinistro vale come conferma.
@@ -243,6 +257,15 @@ pub struct App {
     pub da_admin: [bool; 2],
     /// Armoury Crate è aperto? Lo si guarda ogni tanto, e quando.
     pub armoury: (bool, f64),
+    /// G HUB e Armoury Crate: se ci sono e se sono tenuti chiusi, e quando lo si è guardato.
+    pub blocchi: ([crate::blocca::Stato; 2], f64),
+    /// La scheda madre, se è di ASUS.
+    pub scheda: Option<crate::scheda_madre::Scheda>,
+    /// Le combinazioni di Windows che ci sono, quella accesa, e quando lo si è guardato.
+    pub energia: (Vec<usize>, Option<usize>, f64),
+    pub ventole: crate::ventole::Quadro,
+    /// Quale si sta bloccando o sbloccando: Windows sta chiedendo il permesso.
+    pub bloccando: Option<crate::sistema::Programma>,
     /// Il primo avvio: finché non si preme Comincia si vede il benvenuto.
     pub benvenuto: bool,
     /// Se G HUB e Armoury Crate hanno lasciato qualcosa da trasferire; nulla finché non si è guardato.
@@ -306,10 +329,10 @@ impl App {
         Self {
             cartelle_foto, foto_piccole: false, bolla_cerca: Default::default(), bolla_pannello: Default::default(), bolla_menu: Default::default(), etichetta: None, pannello_da: rett(0., 0., 0., 0.), alta_info: 0.,
             archivio: Archivio::apri(dati.join("macros.json")),
-            pref, q: Quadro::default(), luci: luci::Stato::default(), attive: false, guasto_macro: None, arresto_preso: false, adesso: 0., largo_quadro: 0., sinistro_fino: 0., effetti: vec![], sezione: Sezione::Home, tastiera: false,
+            pref, q: Quadro::default(), luci: luci::Stato::default(), attive: false, guasto_macro: None, arresto_preso: false, adesso: 0., scatti_rotella: 0., giro_rotella: (0., 0.), bhop_scelto: 300, ultimo_stile: -1e9, largo_quadro: 0., sinistro_fino: 0., effetti: vec![], sezione: Sezione::Home, tastiera: false,
             scelto: None, fonte: None, menu: None, uscita: None, pannello: None, pannello_ultimo: Pannello::Profili, scorri: 0., massimo_pannello: 0., messaggio: None, massimizzata: false, vetro_no: false,
             premuti: [false; 5], sopra_parte: None, mano: None, pref_viva: (0, 20), rinomina: None, programmi: vec![], cima: CIMA, pagina_imp: 0, accesa: None, da_indicare: vec![], indicati: vec![], detti: vec![], adottata: serde_json::Value::Null, indica: 0., scuro: true, pesi_t: [1., 0.], casa_mouse: (0., 0., 1.), casa_tastiera: (0., 0., 1.), volo: 0., volo_t: 0., spazio_testata: (0., 0.), spiega: None, anelli: vec![], ctrl: false, tolto: None, vista: None, scrive: None, macro_scelta: None, bozza_macro: None, registra: None,
-            cambia_tasto: None, conto: None, scorri_macro: 0., pause_prima: None, scorri_elenco: 0., scorri_pagina: 0., massimo_pagina: 0., lette: Default::default(), nome_profilo: String::new(), quadro_luci: Default::default(), scheda_t: 0, slot_colore: 0, aura_tutti: false, chiusura: None, da_admin: [false, true], armoury: (false, -1e9), foto: Default::default(), senza_foto: false, in_mano: None, aggiornamento: Default::default(), capsula: rett(0., 0., 0., 0.), firma_fine: 0., benvenuto: false, sorgenti: None, la_fuori: Default::default(), pillola_cerca: rett(0., 0., 0., 0.), dati: dati.clone(), consumo: None, peso_dati: None, alti_profili: [260.; 3], trascina: None, tavolozza: (0, [0.; 3]), tasti_giu: vec![], tocchi: vec![], conta_tocchi: 0, anima_pagina: false, vive: vec![], veste: None,
+            cambia_tasto: None, conto: None, scorri_macro: 0., pause_prima: None, scorri_elenco: 0., scorri_pagina: 0., massimo_pagina: 0., lette: Default::default(), nome_profilo: String::new(), quadro_luci: Default::default(), scheda_t: 0, slot_colore: 0, aura_tutti: false, chiusura: None, da_admin: [false, true], armoury: (false, -1e9), blocchi: (Default::default(), -1e9), bloccando: None, scheda: crate::scheda_madre::Scheda::di_questo_pc(), energia: (vec![], None, -1e9), ventole: Default::default(), foto: Default::default(), senza_foto: false, in_mano: None, aggiornamento: Default::default(), capsula: rett(0., 0., 0., 0.), firma_fine: 0., benvenuto: false, sorgenti: None, la_fuori: Default::default(), pillola_cerca: rett(0., 0., 0., 0.), dati: dati.clone(), consumo: None, peso_dati: None, alti_profili: [260.; 3], trascina: None, tavolozza: (0, [0.; 3]), tasti_giu: vec![], tocchi: vec![], conta_tocchi: 0, anima_pagina: false, vive: vec![], veste: None,
         }
     }
 
@@ -680,11 +703,22 @@ impl App {
             if prima.4 != self.pref.edition {
                 s.ferma(id("firma"), 0.);
             }
+            // Un altro stile si apre da dove si è toccato; una pagina nuova sfuma e basta.
+            let stile = (&prima.4, &prima.5, prima.7) != (&self.pref.edition, &self.pref.mode, self.pref.sfondo(&self.pref.edition));
+            // Chi prova gli stili uno dopo l'altro non deve vederne tre insieme: finché li cambia in fretta si mostra subito
+            // l'ultimo, da solo.
+            let in_fretta = stile && (t.sfumando() || s.ora - self.ultimo_stile < 700.);
+            if stile {
+                self.ultimo_stile = s.ora;
+            }
+            if in_fretta {
+                t.basta_dissolvenze();
+                s.ferma(id("vista"), 1.);
+                return;
+            }
             t.dissolvi();
             // Fra le schede della tastiera lei resta lì e semmai cresce: sfuma solo ciò che ha sotto.
             t.sotto = f32::from(prima.3 == Sezione::Tastiera && self.sezione == Sezione::Tastiera && prima.1 != self.pagina_imp + 10 * self.scheda_t + 100 * usize::from(self.pref.real_images) && prima.1 / 100 == usize::from(self.pref.real_images));
-            // Un altro stile si apre da dove si è toccato; una pagina nuova sfuma e basta.
-            let stile = (&prima.4, &prima.5, prima.7) != (&self.pref.edition, &self.pref.mode, self.pref.sfondo(&self.pref.edition));
             t.macchia = (stile && prima.3 == self.sezione && !s.riduci && self.menu.is_none()).then_some(s.mouse);
             s.ferma(id("vista"), 0.);
         }
@@ -728,6 +762,11 @@ impl App {
 
     pub fn disegna(&mut self, ui: &mut Ui) {
         self.adesso = ui.s.ora;
+        // La rotella del disegno gira con quella vera: avanti in su, indietro in giù.
+        if let Evento::Rotella(d, false) = ui.evento {
+            self.scatti_rotella += d.clamp(-12., 12.);
+        }
+        self.giro_rotella = if matches!(self.sezione, Sezione::Pulsanti | Sezione::Home | Sezione::Macro) { ui.molla(id("giro rotella"), self.scatti_rotella, 190., 27.) } else { (self.scatti_rotella, 0.) };
         self.scuro = ui.tema.scuro;
         self.da_indicare.clear();
         let (l, a) = ui.t.misure();
@@ -878,7 +917,9 @@ impl App {
             ui.nodo(id("marchio"), rett(MARGINE, 19., lm + lp, 28.), Ruolo::Immagine, "Aero", Extra::default());
             let lt = lm + lp;
             if self.sezione == Sezione::Impostazioni {
-                let ordine = self.pref.layout.visibili("imp");
+                let mut ordine = self.pref.layout.visibili("imp");
+                // La scheda madre ha la sua pagina solo se è di ASUS.
+                ordine.retain(|&i| i != 4 || self.scheda.is_some());
                 let voci: Vec<String> = ordine.iter().map(|&i| t(crate::impostazioni::PAGINE[i]).to_string()).collect();
                 let largo = ui.larghezza_segmenti(&voci, 40.);
                 let r = rett(((l - largo) / 2.).max(MARGINE + lt + 20.).round(), 14., largo, 40.);
@@ -1010,8 +1051,8 @@ impl App {
             let caldo = ui.anima(k ^ 1, if ui.s.sopra == Some(k) { 1. } else { 0. }, 100.);
             // Col vetro più limpido del solito il colore dello stile da solo non si leggerebbe abbastanza.
             let limpido = if ui.t.di_vetro(crate::gfx::V_BARRA) { 1. - (ui.t.opaco / 0.2).min(1.) } else { 0. };
-            let base = tema.secondario.verso(tema.testo, caldo.max(0.55 * limpido));
-            let scelta = tema.accento.verso(tema.testo, if (tema.scuro && !ui.t.finestra_chiara()) || !ui.t.di_vetro(crate::gfx::V_BARRA) { 0. } else { 0.4 * limpido.max(0.6) });
+            let base = tema.secondario.verso(tema.testo, caldo.max(0.55 * limpido).max(if limpido > 0. { (ui.t.sfoca / 12.).min(1.) } else { 0. }));
+            let scelta = tema.accento.verso(tema.testo, if (tema.scuro && !ui.t.finestra_chiara()) || !ui.t.di_vetro(crate::gfx::V_BARRA) { if tema.scuro { (0.45 * limpido).max(0.12) } else { 0. } } else { (0.4 * limpido.max(0.6)).max(0.7 * limpido) });
             let testo = ui.t.impagina(nome, Stile::Secondario, None, 0);
             (if self.ctrl { None } else { Some(BARRA[ordine[i]].2) }, v.cx(), v.y, testo, base.alfa(1. - vicino * (1. - p)), scelta.alfa(vicino))
         }).collect();

@@ -501,7 +501,9 @@ impl Ui<'_> {
             let inizio = da.max(r.x);
             g.sfumato(rett(inizio - 3., y - 3., (a.min(r.destra()) - inizio + 3.).max(1.), 6.), 3., (da, 0.), (a, 0.), &[(0., colore), (0.5, colore.alfa(colore.0[3] * 0.55)), (1., colore.alfa(0.))]);
         };
-        self.t.goccia_su_linea(forma, p, BIANCO, &t, velo.max(0.7), dentro);
+        // Spenta è più spenta, mai trasparente: sotto si vedrebbe la pista.
+        let pillola = if velo < 1. { BIANCO.verso(t.superficie, 0.35) } else { BIANCO };
+        self.t.goccia_su_linea(forma, p, pillola, &t, 1., dentro);
         if self.s.fuoco == Some(k) && self.s.fuoco_visibile {
             self.t.bordo(rett(x - 21., y - 15., 42., 30.), 15., 2., t.accento);
         }

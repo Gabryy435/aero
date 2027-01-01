@@ -212,6 +212,18 @@ impl App {
         if livello.is_some() {
             ui.s.nodi.last_mut().unwrap().nome = format!("{} {batteria}", t("batteria"));
         }
+        // Quanto manca, coi consumi dichiarati alla frequenza che sta usando adesso. In carica non avrebbe senso.
+        if let Some(ore) = Self::autonomia(m) {
+            Self::dato(ui, d.x + META, c2, t("autonomia"), &ore, c);
+        }
+    }
+    /// Una stima, e lo si vede: "≈ 19 h", oppure in giorni quando sono tanti.
+    pub fn autonomia(m: &MouseQ) -> Option<String> {
+        if m.assente.is_some() || !matches!(m.letto.carica, crate::mouse::Carica::No) {
+            return None;
+        }
+        let ore = crate::mouse::ore_rimaste(m.modello, m.letto.batteria?, m.letto.frequenza)?;
+        Some(if ore == 0 { "< 1 h".into() } else { format!("≈ {ore} h") })
     }
 
     /// Il riquadro dei numeri a destra di una scheda, se c'è posto e se non lo si è nascosto.

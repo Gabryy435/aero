@@ -69,6 +69,10 @@ pub struct MouseQ {
     pub scrittura: Scrittura,
     pub assente: Option<Assenza>,
     pub contenitore: String,
+    pub tinta: mouse::Tinta,
+    pub ha_bhop: bool,
+    /// Il tempo scelto per il BHOP; zero è spento.
+    pub bhop: u16,
 }
 
 impl MouseQ {
@@ -116,6 +120,8 @@ pub enum Comando {
     Livelli(String, Livelli),
     Bozza(String, u8, Option<Bozza>),
     LeggiMemoria(String),
+    /// Il tempo del BHOP, zero per spegnerlo.
+    Bhop(String, u16),
     Scrivi(String, u8),
     UsaProfilo(String, u8),
     UsaApp(String),
@@ -315,6 +321,7 @@ impl<M: Mondo> Motore<M> {
                         self.q.mouse.iter_mut().find(|m| m.id == id).unwrap().errore_memoria = e;
                     }
                     self.riporta_aero(&id);
+                    self.ridici_bhop(&id);
                     self.riprendi_sessione(&id, ora);
                 }
                 Err(e) => self.q.silenzioso |= e == "nonRisponde",
@@ -329,6 +336,7 @@ impl<M: Mondo> Motore<M> {
             }
             // Può aver dormito e essersi svegliato fra un giro e l'altro.
             if self.riporta_aero(&id) {
+                self.ridici_bhop(&id);
                 self.riprendi_sessione(&id, ora);
             }
         }
@@ -354,6 +362,7 @@ impl<M: Mondo> Motore<M> {
             frequenze: d.frequenze.clone(), ha_lod: d.ha_lod, ha_memoria: d.ha_memoria, memoria_ok: d.memoria_ok, slot, attivo: d.attivo, zone: d.zone.clone(),
             errore_memoria: vecchio.and_then(|m| m.errore_memoria.clone()), sessione, fase: vecchio.map(|m| m.fase.clone()).unwrap_or_default(), livelli, bozze, spenti,
             scrittura: vecchio.map(|m| m.scrittura.clone()).unwrap_or_default(), assente: None, contenitore: v.contenitore.clone(),
+            tinta: d.tinta, ha_bhop: d.ha_bhop, bhop: a.and_then(|a| a.bhop).unwrap_or(0),
         };
         match self.q.mouse.iter_mut().find(|m| m.id == id) {
             Some(x) => *x = m,
@@ -393,6 +402,16 @@ impl<M: Mondo> Motore<M> {
         }
         self.aggiorna(id);
         true
+    }
+    /// Il mouse ricorda il BHOP solo finché resta sveglio e comanda l'app: a ogni ritorno glielo si ridice, se è acceso.
+    fn ridici_bhop(&mut self, id: &str) {
+        let Some(ms) = self.archivi.get(id).and_then(|a| a.bhop).filter(|ms| *ms > 0) else { return };
+        if self.sola_lettura {
+            return;
+        }
+        if let Some(v) = self.vivi.get_mut(id).filter(|v| v.d.ha_bhop && v.d.letto.modalita != 1) {
+            let _ = v.d.imposta_bhop(ms);
+        }
     }
     fn comanda_aero(&mut self, id: &str, si: bool) {
         let a = self.archivi.entry(id.into()).or_default();
@@ -493,7 +512,7 @@ impl<M: Mondo> Motore<M> {
         let id = match &c {
             Comando::Sessione(i, _) | Comando::Riprova(i) | Comando::Livelli(i, _) | Comando::Bozza(i, ..) | Comando::LeggiMemoria(i) | Comando::Scrivi(i, _)
             | Comando::UsaProfilo(i, _) | Comando::UsaApp(i) | Comando::Luce(i, ..) | Comando::SalvaProfilo(i, _) | Comando::ApplicaProfilo(i, _)
-            | Comando::ImportaProfili(i, _) | Comando::AggiornaProfili(i, _) | Comando::EsportaProfili(i, _) => i.clone(),
+            | Comando::Bhop(i, _) | Comando::ImportaProfili(i, _) | Comando::AggiornaProfili(i, _) | Comando::EsportaProfili(i, _) => i.clone(),
             _ => String::new(),
         };
         self.q.avviso = None;
@@ -523,6 +542,7 @@ impl<M: Mondo> Motore<M> {
                 for id in cambiati {
                     self.aggiorna(&id);
                     if self.riporta_aero(&id) {
+                        self.ridici_bhop(&id);
                         self.riprendi_sessione(&id, ora);
                     }
                 }
@@ -559,6 +579,30 @@ impl<M: Mondo> Motore<M> {
                 }
                 self.salva()?;
             }
+            Comando::Bhop(_, ms) => {
+                if ms > 1000 || !ms.is_multiple_of(100) {
+                    return Err("valori".into());
+                }
+                let prima = self.archivi.entry(id.into()).or_default().bhop.replace(ms);
+                self.salva()?;
+                self.aggiorna(id);
+                if self.sola_lettura {
+                    return Ok(());
+                }
+                let d = &mut self.vivi.get_mut(id).ok_or("nonRisponde")?.d;
+                if d.letto.modalita == 1 {
+                    // Comanda la memoria del mouse: la scelta resta scritta e vale appena torna Aero.
+                    return Ok(());
+                }
+                let r = d.imposta_bhop(ms);
+                if r.is_err() {
+                    // Non ha preso: a schermo torna quello che c'era.
+                    self.archivi.get_mut(id).unwrap().bhop = prima;
+                    self.salva()?;
+                    self.aggiorna(id);
+                }
+                r?;
+            }
             Comando::LeggiMemoria(_) => {
                 let v = self.vivi.get_mut(id).ok_or("nonRisponde")?;
                 let e = v.d.leggi_memoria().err();
@@ -581,6 +625,7 @@ impl<M: Mondo> Motore<M> {
                 self.aggiorna(id);
                 r?;
                 self.comanda_aero(id, true);
+                self.ridici_bhop(id);
                 self.riprendi_sessione(id, ora);
             }
             Comando::Luce(_, zona, acceso, rgb) => {
@@ -696,7 +741,7 @@ impl Quadro {
     pub fn tieni_scelte(&mut self, vecchio: &Quadro) {
         for m in &mut self.mouse {
             if let Some(v) = vecchio.mouse.iter().find(|v| v.id == m.id) {
-                (m.livelli, m.sessione, m.bozze) = (v.livelli, v.sessione, v.bozze.clone());
+                (m.livelli, m.sessione, m.bozze, m.bhop) = (v.livelli, v.sessione, v.bozze.clone(), v.bhop);
             }
         }
     }
@@ -882,6 +927,28 @@ mod prove {
         assert_eq!((arrivato.mouse[0].livelli.dpi[0], arrivato.mouse[0].letto.batteria), (1000, Some(50)));
     }
 
+    #[test]
+    fn il_bhop_si_ricorda_e_si_ridice_al_risveglio() {
+        let mut b = Banco::nuovo("bhop");
+        assert!(b.q().ha_bhop && b.q().bhop == 0 && b.finto.borrow().bhop.is_empty(), "spento: al mouse non si dice nulla");
+        b.fai(Comando::Bhop(ID.into(), 300));
+        assert_eq!((b.q().bhop, b.finto.borrow().bhop.clone()), (300, vec![30]));
+        b.fai(Comando::UsaApp(ID.into()));
+        b.avanti(1000);
+        b.finto.borrow_mut().bhop.clear();
+        b.scena.borrow_mut().muto = true;
+        b.fai(Comando::Cerca);
+        b.avanti(0);
+        b.scena.borrow_mut().muto = false;
+        b.finto.borrow_mut().risveglia();
+        b.avanti(5000);
+        b.avanti(1000);
+        assert_eq!(b.finto.borrow().bhop.last(), Some(&30), "dopo il sonno glielo si ridice");
+        b.fai(Comando::Bhop(ID.into(), 0));
+        assert_eq!((b.q().bhop, b.finto.borrow().bhop.last().copied()), (0, Some(0)));
+        b.fai(Comando::Bhop(ID.into(), 250));
+        assert_eq!(b.q().bhop, 0, "un tempo che il mouse non accetta non resta scritto");
+    }
     #[test]
     fn chi_dorme_e_poi_si_stacca_risulta_staccato() {
         let mut b = Banco::nuovo("dorme-stacca");

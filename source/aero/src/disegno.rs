@@ -188,6 +188,37 @@ pub fn zigrino() -> Tracciato {
         .collect()
 }
 
+/// I pezzi dei mouse disegnati solo nell'insieme, in millimetri dal centro della cima: 0 guscio, 1 tasto sinistro, 2 destro,
+/// 3 canale della rotella, 4 rotella, 5 e 6 pulsanti dietro la rotella, 7 e 8 pulsanti di lato, 9 piega o appoggio.
+/// Ridisegnati da zero guardando le proporzioni vere; niente marchi.
+pub fn pezzo(modello: u8, i: u8) -> Tracciato {
+    leggi(match (modello, i) {
+        // G305: un uovo simmetrico, coi tasti staccati dal dorso da una piega che scende verso i lati.
+        (0, 0) => "M0 0C9 0 18 3.4 26.4 8.2Q29.6 10 30.2 14L33.4 52C36 84 28 125 0 125C-28 125 -36 84 -33.4 52L-30.2 14Q-29.6 10 -26.4 8.2C-18 3.4 -9 0 0 0Z",
+        (0, 1) => "M-5.6 .9C-12.6 1.9 -19.6 5.2 -26 9Q-28.9 10.8 -29.4 14.4L-32.5 52.4L-32.6 58.6L-5.6 47.4Z",
+        (0, 2) => "M5.6 .9C12.6 1.9 19.6 5.2 26 9Q28.9 10.8 29.4 14.4L32.5 52.4L32.6 58.6L5.6 47.4Z",
+        (0, 3) => "M-4.9 .4Q0 -.2 4.9 .4V54Q4.9 58.6 0 58.6Q-4.9 58.6 -4.9 54Z",
+        (0, 4) => "M-2 13.5H2Q4 13.5 4 15.5V32.5Q4 34.5 2 34.5H-2Q-4 34.5 -4 32.5V15.5Q-4 13.5 -2 13.5Z",
+        (0, 5) => "M0 39.4Q2.7 39.4 2.7 42V46Q2.7 48.6 0 48.6Q-2.7 48.6 -2.7 46V42Q-2.7 39.4 0 39.4Z",
+        (0, 6) => "M0 51.2Q.8 51.2 .8 52Q.8 52.8 0 52.8Q-.8 52.8 -.8 52Q-.8 51.2 0 51.2Z",
+        (0, 7) => "M-33.2 41.5Q-35 42 -35.1 44L-35.6 57Q-35.6 58.8 -34.4 58.8L-33.4 58.6L-32.6 42Z",
+        (0, 8) => "M-34 60.6L-35.4 60.6Q-35.8 68 -35.3 74.6Q-35 77 -33.8 77.2L-33.2 76Z",
+        (0, _) => "M-32.6 59.6L-5.6 48.6M5.6 48.6L32.6 59.6",
+        // G502: asimmetrico, con l'ala per il pollice, i due pulsanti inclinati e il dorso spezzato.
+        (1, 0) => "M3 .2L20.4 9.4Q23.4 11.2 24.2 15L27 35L26.2 61Q26.4 75 29.4 88Q29.8 106 19.6 117Q10 125 -4 125Q-15 124 -20 115.4Q-23.4 104 -28.6 97L-38.8 87.6Q-41.8 83 -41.4 70.6Q-40.4 60 -35 55L-32.6 35.4L-24.6 14.6Q-23 11.6 -20 10L-6.6 2.6L-5.8 5H2.4Z",
+        (1, 1) => "M-6.8 3.9L-20.2 11.2Q-22.8 12.8 -23.5 15.4L-23.6 69.6L-6.6 61.6Z",
+        (1, 2) => "M3.8 1.6L19.6 10.2Q22 11.7 22.7 15L25.2 35.4L24.6 65L4.8 61.2Z",
+        (1, 3) => "M-5.9 5.6H3L4.2 63.4L-6 62Z",
+        (1, 4) => "M-1.6 21.6H2.4Q4.3 21.6 4.3 23.6V39.4Q4.3 41.4 2.4 41.4H-1.6Q-3.5 41.4 -3.5 39.4V23.6Q-3.5 21.6 -1.6 21.6Z",
+        (1, 5) => "M-2.6 46.2H3Q3.9 46.2 3.9 47.1V50.7Q3.9 51.6 3 51.6H-2.2Q-3.1 51.6 -3.2 50.7L-3.4 47.1Q-3.4 46.2 -2.6 46.2Z",
+        (1, 6) => "M-2.2 54.4H2.8Q3.6 54.4 3.6 55.3V60.4Q3.6 61.6 2.6 61.4L-1.4 60.6Q-2.3 60.4 -2.4 59.4L-2.9 55.3Q-2.9 54.4 -2.2 54.4Z",
+        (1, 7) => "M-24.7 16.6L-24.7 32.6L-31.9 34.2Z",
+        (1, 8) => "M-32 36.4L-24.7 34.6L-24.7 51L-30.6 41.4Z",
+        (1, _) => "M-34.4 56.4Q-39.4 61 -40.2 70.6Q-40.6 82 -38 86.6L-29 94.8L-26.4 80.6L-33 57.6Z",
+        _ => "M0 0Z",
+    })
+}
+
 /// Sagoma neutra per i modelli senza un disegno: un mouse generico, nessun modello riconoscibile.
 pub fn sagoma() -> [Tracciato; 3] {
     [
@@ -340,9 +371,13 @@ fn cerchio(cx: f32, cy: f32, r: f32) -> Tracciato {
     ]
 }
 
-/// Invio ISO in unità di tasto: 1,24 sopra, 0,99 sotto, allineato a destra.
+/// Invio ISO in unità di tasto: 1,24 sopra, 0,99 sotto, allineato a destra. Il piede del tasto, largo come quello degli altri.
 pub fn invio() -> Tracciato {
-    leggi("M.13 .05H1.11Q1.19 .05 1.19 .13V1.87Q1.19 1.95 1.11 1.95H.38Q.3 1.95 .3 1.87V1.03Q.3 .95 .22 .95H.13Q.05 .95 .05 .87V.13Q.05 .05 .13 .05Z")
+    leggi("M.175 .055H1.065Q1.185 .055 1.185 .175V1.825Q1.185 1.945 1.065 1.945H.425Q.305 1.945 .305 1.825V1.01Q.305 .945 .24 .945H.175Q.055 .945 .055 .825V.175Q.055 .055 .175 .055Z")
+}
+/// La sua faccia, più stretta e spostata in alto: sotto si vede il fianco, come negli altri tasti.
+pub fn invio_faccia() -> Tracciato {
+    leggi("M.235 .06H1.005Q1.115 .06 1.115 .17V1.69Q1.115 1.8 1.005 1.8H.485Q.375 1.8 .375 1.69V.87Q.375 .8 .305 .8H.235Q.125 .8 .125 .69V.17Q.125 .06 .235 .06Z")
 }
 
 /// Un petalo, largo 10 e alto 14, centrato.

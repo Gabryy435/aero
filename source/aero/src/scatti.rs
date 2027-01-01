@@ -109,7 +109,7 @@ pub fn mouse_di_prova() -> MouseQ {
         dpis: Arc::new((0..4391).map(|i| 100 + i * 10).collect()), frequenze: (0..7).collect(), ha_lod: true, ha_memoria: true, memoria_ok: true,
         slot: Some(vec![slot(1, [800, 1200, 1600, 2400, 3200], 3, "Profilo 1"), slot(5, [1230, 0, 0, 0, 0], 5, "default")]), errore_memoria: None, attivo: 0, zone: vec![],
         sessione: None, fase: Fase::Ferma, livelli: crate::bozze::Livelli::da_mouse(1230), bozze: Default::default(), spenti: Default::default(), scrittura: Scrittura::Nessuna,
-        assente: None, contenitore: "prova".into(),
+        assente: None, contenitore: "prova".into(), tinta: crate::mouse::Tinta::Ignota, ha_bhop: true, bhop: 0,
     }
 }
 
@@ -125,6 +125,8 @@ impl Banco {
         app.la_fuori = crate::migra::LaFuori::finta(vec![], Default::default());
         // Le prove non guardano quali programmi sono aperti su questo PC.
         app.armoury = (false, f64::INFINITY);
+        (app.scheda, app.energia) = (None, (vec![0, 1, 2], Some(1), f64::INFINITY));
+        app.blocchi = ([crate::blocca::Stato::Libero, crate::blocca::Stato::Bloccato], f64::INFINITY);
         app.senza_foto = true;
         // Nelle immagini ferme la luce è già tutta accesa.
         app.accesa = Some(-1e9);
@@ -1287,6 +1289,100 @@ mod prove {
     fn guarda_le_scene() {
         let quali = std::env::var("AERO_SOLO").unwrap();
         esegui(Path::new("target/solo"), Some(&quali));
+    }
+
+    /// Gli interruttori nuovi chiedono proprio quello che c'è scritto accanto, e una volta sola.
+    #[test]
+    fn bhop_ventole_e_programmi_chiedono_il_giusto() {
+        use crate::{sistema::Programma, ventole::Lavoro};
+        let chiesti = |b: &mut Banco| std::mem::take(&mut b.app.effetti);
+        // BHOP: si accende coi millisecondi che mostra, si regola, si spegne.
+        let mut b = Banco::nuovo(1240., 780., 1.);
+        b.app.sezione = Sezione::Sensibilita;
+        b.clic(id("bhop"));
+        assert!(matches!(chiesti(&mut b)[..], [Effetto::Mouse(crate::motore::Comando::Bhop(_, 300))]));
+        b.s.fuoco = Some(id("bhop tempo"));
+        b.evento(Evento::Tasto(Tasto { vk: tasti::DESTRA, ctrl: false, maiusc: false, alt: false }));
+        assert!(matches!(chiesti(&mut b)[..], [Effetto::Mouse(crate::motore::Comando::Bhop(_, 400))]));
+        b.clic(id("bhop"));
+        assert!(matches!(chiesti(&mut b)[..], [Effetto::Mouse(crate::motore::Comando::Bhop(_, 0))]));
+        // Chi non ce l'ha non lo vede, e nemmeno chi sta usando la memoria del mouse.
+        b.app.q.mouse[0].ha_bhop = false;
+        b.posa();
+        assert!(b.s.nodo(id("bhop")).is_none());
+        // Gli altri programmi: uno libero si blocca, uno bloccato si rimette com'era; intanto non se ne chiede un altro.
+        for (i, p, si) in [(0, Programma::Ghub, true), (1, Programma::Armoury, false)] {
+            let mut b = Banco::nuovo(1240., 1400., 1.);
+            (b.app.sezione, b.app.pagina_imp) = (Sezione::Impostazioni, 2);
+            b.clic(idn("blocca", i));
+            assert!(matches!(chiesti(&mut b)[..], [Effetto::Blocca(q, v)] if q == p && v == si));
+            b.clic(idn("blocca", 1 - i));
+            assert!(chiesti(&mut b).is_empty());
+        }
+        // Le ventole.
+        let mut b = Banco::nuovo(1240., 780., 1.);
+        (b.app.sezione, b.app.pagina_imp) = (Sezione::Impostazioni, 4);
+        b.app.scheda = Some(crate::scheda_madre::Scheda { nome: "PRIME Z370-P".into(), bios: "BIOS 3004".into() });
+        b.clic(id("apri ventole"));
+        assert!(matches!(chiesti(&mut b)[..], [Effetto::Ventole(Lavoro::Apri)]));
+        let v = |tipo, nostra| crate::ventole::Ventola { tipo, profilo: "STANDARD".into(), curva: Some(crate::ventole::curva_da(tipo, 50)), nostra };
+        let pronte = || crate::ventole::Quadro { aperta: true, ventole: vec![v(0, true), v(1, false)], ..Default::default() };
+        for (k, atteso) in [(idn("ventola", 0) ^ 0x51, Lavoro::Rimetti(0)), (idn("ventola", 1) ^ 0x51, Lavoro::Metti(1, 70))] {
+            b.app.ventole = pronte();
+            b.clic(k);
+            assert!(chiesti(&mut b).iter().any(|e| matches!(e, Effetto::Ventole(l) if *l == atteso)), "{atteso:?}");
+        }
+    }
+
+    /// La rotella disegnata gira come quella vera: su porta in su le scanalature, giù le porta in giù, e poi si ferma.
+    #[test]
+    fn la_rotella_gira_nel_verso_giusto() {
+        for (modello, vero, righe) in [("superlight2", false, 16.5..33.), ("superlight2", true, 17.5..32.), ("g305", false, 15.5..32.), ("g305", true, 16.5..31.5), ("g502", false, 24.5..38.5), ("g502", true, 24.5..38.5)] {
+            let mut b = Banco::nuovo(1240., 780., 1.);
+            b.app.pref.real_images = vero;
+            b.app.q.mouse[0].tinta = crate::mouse::Tinta::Nero;
+            if modello != "superlight2" {
+                come_modello(&mut b.app.q.mouse[0], modello);
+            }
+            b.app.sezione = Sezione::Pulsanti;
+            b.posa();
+            b.punta(8., 400.);
+            b.posa();
+            let (l, a) = b.t.misure();
+            let (s, y0) = b.app.scala_mouse(a);
+            // Una colonna sola, appena a lato del centro: lì dentro c'è soltanto la rotella.
+            let colonna = |b: &mut Banco| -> Vec<f32> {
+                let (largo, _, px) = b.t.pixel().unwrap();
+                let x = (l / 2. + 1.6 * s).round() as usize;
+                ((y0 + righe.start * s) as usize..(y0 + righe.end * s) as usize).map(|y| (0..3).map(|c| f32::from(px[(y * largo as usize + x) * 4 + c])).sum()).collect()
+            };
+            // Di quanto si è spostato il disegno: lo spostamento che li fa somigliare di più.
+            let scarto = |p: &[f32], d: &[f32]| (-6i32..=6).map(|k| {
+                let coppie: Vec<f32> = (8..p.len() as i32 - 8).map(|i| (p[i as usize] - d[(i + k) as usize]).abs()).collect();
+                (k, coppie.iter().sum::<f32>() / coppie.len() as f32)
+            }).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
+            let fermo = colonna(&mut b);
+            for (verso, nome) in [(1f32, "su"), (-1., "giù")] {
+                b.app.scatti_rotella += 0.3 * verso;
+                for _ in 0..90 {
+                    b.s.ora += 16.;
+                    b.evento(Evento::Nessuno);
+                }
+                let mosso = colonna(&mut b);
+                let k = scarto(&fermo, &mosso);
+                assert!(k as f32 * verso < 0., "{modello}, realistico {vero}: {nome} sposta le scanalature di {k} punti");
+                b.app.scatti_rotella -= 0.3 * verso;
+                for _ in 0..90 {
+                    b.s.ora += 16.;
+                    b.evento(Evento::Nessuno);
+                }
+            }
+            // E uno scatto vero arriva fin qui col suo verso.
+            b.evento(Evento::Rotella(1., false));
+            assert_eq!(b.app.scatti_rotella.round(), 1.);
+            b.evento(Evento::Rotella(-2., false));
+            assert_eq!(b.app.scatti_rotella.round(), -1.);
+        }
     }
 
     /// Quando il mouse si posa nella sua pagina niente compare di scatto: numeri e punti arrivano con lui.
@@ -2587,6 +2683,77 @@ mod prove {
         }
     }
 
+    /// Sfocatura e opacità si vedono: in ogni parte di vetro, con ogni tono, chiaro e scuro, da zero a metà e da metà a cento.
+    #[test]
+    fn i_cursori_del_vetro_cambiano_davvero_qualcosa() {
+        let _turno = Turno::prendi();
+        let mut male = vec![];
+        for scuro in [true, false] {
+            for (parte, apri) in [("vBarra", false), ("vPannelli", false), ("vMenu", true), ("vPulsanti", false)] {
+                for tono in ["auto", "light", "dark"] {
+                    let foto = |sfoca: u8, opaco: u8| {
+                        let mut b = Banco::nuovo(1080., 720., 1.);
+                        b.app.sezione = Sezione::Home;
+                        b.tema = TEMI.iter().position(|t| t.edizione == "Emerald" && t.scuro == scuro).unwrap();
+                        b.app.pref.edition = "Emerald".into();
+                        b.app.pref.glass_off = crate::gfx::VETRI.iter().filter(|v| **v != parte).map(|v| v.to_string()).collect();
+                        (b.app.pref.glass_blur, b.app.pref.glass_opacity, b.app.pref.glass_tone) = (sfoca, opaco, tono.into());
+                        b.posa();
+                        if apri { b.clic(id("comandi")); }
+                        b.posa();
+                        let r = b.s.nodo(match parte { "vBarra" => id("barra") ^ (7 << 8), "vPannelli" => idn("modifica", 0), "vMenu" => id("menu comandi"), _ => id("comandi") }).unwrap().r;
+                        let r = if parte == "vPannelli" { crate::gfx::rett(r.x, r.basso() + 8., 200., 24.) } else { r };
+                        let (l, _, px) = b.t.pixel().unwrap();
+                        let (mut v, mut n) = (vec![], 0);
+                        for y in r.y as u32..r.basso() as u32 { for x in r.x as u32..r.destra() as u32 { let p = ((y * l + x) * 4) as usize; v.extend_from_slice(&px[p..p + 3]); n += 1; } }
+                        assert!(n > 0);
+                        v
+                    };
+                    let medio = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x, y)| f32::from(x.abs_diff(*y))).sum::<f32>() / a.len() as f32;
+                    let base = foto(0, 20);
+                    for (nome, a, b) in [("sfocatura 0-50", base.clone(), foto(50, 20)), ("sfocatura 50-100", foto(50, 20), foto(100, 20)), ("opacità 0-50", foto(0, 0), foto(0, 50)), ("opacità 50-100", foto(0, 50), foto(0, 100))] {
+                        let d = medio(&a, &b);
+                        if d < 1.5 {
+                            male.push(format!("{} {parte} tono {tono}, {nome}: {d:.2}", if scuro { "scuro" } else { "chiaro" }));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(male.is_empty(), "{} passi che non si vedono\n{}", male.len(), male.join("\n"));
+    }
+
+    /// Chi prova gli stili in fretta vede solo l'ultimo: niente pezzi di quelli di prima.
+    #[test]
+    fn cambiando_stile_in_fretta_resta_solo_l_ultimo() {
+        for vetro in [true, false] {
+            let pronto = |b: &mut Banco, e: &str| {
+                b.app.pref.edition = e.into();
+                b.tema = TEMI.iter().position(|t| t.edizione == e && t.scuro).unwrap();
+            };
+            let mut b = Banco::nuovo(1080., 720., 1.);
+            (b.t.vetro, b.app.pref.transparency) = (vetro, vetro);
+            b.app.sezione = Sezione::Impostazioni;
+            pronto(&mut b, "Carbon");
+            b.posa();
+            b.punta(540., 300.);
+            // Il primo si apre dal punto toccato; dal secondo in poi, in fretta, si vede subito quello giusto e basta.
+            for (i, (e, ms)) in [("Cherry", 60.), ("Emerald", 90.), ("Ice", 30.), ("Midas", 400.), ("Sunset", 0.)].into_iter().enumerate() {
+                pronto(&mut b, e);
+                b.evento(Evento::Nessuno);
+                assert_eq!(b.t.sfumando(), i == 0, "{e}");
+                b.s.ora += ms;
+                b.evento(Evento::Nessuno);
+            }
+            let subito = b.t.pixel().unwrap().2;
+            b.posa();
+            let fine = b.t.pixel().unwrap().2;
+            // Restano da posarsi solo il segno in basso a sinistra e il contorno della scelta.
+            let diversi = subito.iter().zip(&fine).filter(|(a, b)| a.abs_diff(**b) > 12).count();
+            assert!(diversi < subito.len() / 50, "vetro={vetro}: {diversi} valori di altri stili");
+        }
+    }
+
     /// La pagina sul suo foglio, appoggiata allo sfondo, è la stessa disegnata sopra: in ogni pagina, chiara e scura.
     /// E quando lo sfondo si muove resta giusta senza rifarla.
     #[test]
@@ -3541,6 +3708,14 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
             }
         });
     }
+    for (n, aperta) in [("scheda-madre", false), ("scheda-madre-ventole", true)] {
+        con(n, &|b| {
+            (b.app.sezione, b.app.pagina_imp) = (Sezione::Impostazioni, 4);
+            b.app.scheda = Some(crate::scheda_madre::Scheda { nome: "PRIME Z370-P".into(), bios: "BIOS 3004 · 2021-07-12".into() });
+            let v = |tipo, profilo: &str, nostra| crate::ventole::Ventola { tipo, profilo: profilo.into(), curva: Some(crate::ventole::curva_da(tipo, 45)), nostra };
+            b.app.ventole = crate::ventole::Quadro { aperta, ventole: if aperta { vec![v(0, "MANUAL", true), v(1, "STANDARD", false), v(2, "MANUAL", true)] } else { vec![] }, ..Default::default() };
+        });
+    }
     for (n, i) in [("impostazioni-vetro", 1), ("impostazioni-generali", 2), ("impostazioni-lingua", 3)] {
         con(n, &|b| (b.app.sezione, b.app.pagina_imp) = (Sezione::Impostazioni, i));
     }
@@ -3780,6 +3955,20 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
         b.app.pref.real_images = true;
         b.app.sezione = Sezione::Pulsanti;
     });
+    // I mouse disegnati da Aero, in ogni colore che sanno dire, realistici e no.
+    use crate::mouse::Tinta;
+    for (nome, modello, tinta, vero) in [
+        ("disegno-g305", "g305", Tinta::Nero, true), ("disegno-g305-bianco", "g305", Tinta::Bianco, true), ("disegno-g305-menta", "g305", Tinta::Menta, true),
+        ("disegno-g502", "g502", Tinta::Nero, true), ("disegno-bianco", "superlight2", Tinta::Bianco, true), ("disegno-magenta", "superlight2", Tinta::Magenta, true),
+        ("piatto-g305", "g305", Tinta::Nero, false), ("piatto-g502", "g502", Tinta::Nero, false), ("piatto-bianco", "superlight2", Tinta::Bianco, false), ("piatto-nero", "superlight2", Tinta::Nero, false),
+    ] {
+        con(nome, &|b| {
+            b.app.pref.real_images = vero;
+            come_modello(&mut b.app.q.mouse[0], modello);
+            b.app.q.mouse[0].tinta = tinta;
+            b.app.sezione = Sezione::Pulsanti;
+        });
+    }
     // Con le foto vere di questo PC, se ci sono: serve solo a guardarle.
     for (nome, modello, chiaro) in [("foto-mouse", "superlight2", false), ("foto-mouse-chiaro", "superlight2", true), ("foto-g502", "g502", false), ("foto-g305", "g305", false)] {
         if !quali.contains(&nome) {

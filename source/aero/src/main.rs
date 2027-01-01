@@ -6,6 +6,7 @@ mod app;
 mod aura;
 mod aura_host;
 mod aura_protocol;
+mod blocca;
 mod blocchi;
 mod bozze;
 mod comandi;
@@ -38,6 +39,9 @@ mod menu;
 mod motore;
 mod mouse;
 mod pannello;
+mod scheda_madre;
+mod ventole;
+mod wmi;
 mod preferenze;
 mod pulsanti_vista;
 mod scatti;
@@ -59,6 +63,17 @@ fn main() {
     // Riavviata da Windows coi permessi di amministratore, solo per chiudere un programma e uscire.
     if let Some(p) = dopo("--chiudi").and_then(|p| sistema::Programma::da(&p.to_string_lossy())) {
         std::process::exit(sistema::chiudi_da_amministratore(p));
+    }
+    if let Some(n) = dopo("--ventole") {
+        std::process::exit(ventole::servi(&n.to_string_lossy()));
+    }
+    for (come, si) in [("--blocca", true), ("--sblocca", false)] {
+        if let Some(p) = dopo(come) {
+            let p = p.to_string_lossy().into_owned();
+            // La disinstallazione li rimette tutti e due con una domanda sola.
+            let quali = [sistema::Programma::Ghub, sistema::Programma::Armoury].into_iter().filter(|q| q.sigla() == p || (p == "tutti" && !si && blocca::stato(*q) == blocca::Stato::Bloccato));
+            std::process::exit(quali.map(|q| blocca::da_amministratore(q, si)).max().unwrap_or(0));
+        }
     }
     // Riavviata dopo un aggiornamento: prima deve uscire la versione vecchia.
     if let Some(pid) = dopo("--dopo").and_then(|p| p.to_string_lossy().parse().ok()) {

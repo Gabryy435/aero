@@ -11,8 +11,13 @@ use crate::tema::{EDIZIONI, SFONDI, Segno, Stile, TONDO, TONDO_GRUPPO, TONDO_VOC
 use crate::ui::*;
 
 /// Le voci stanno in alto, in fila, come le pagine di un dispositivo.
-pub const PAGINE: [&str; 4] = ["aspetto", "vetroNome", "generali", "lingua"];
+pub const PAGINE: [&str; 5] = ["aspetto", "vetroNome", "generali", "lingua", "schedaMadre"];
 const RIGA: f32 = 64.;
+
+/// I programmi che Aero sa tenere chiusi, con nome e spiegazione della riga.
+const PROGRAMMI: [(crate::sistema::Programma, &str, &str); 2] = [(crate::sistema::Programma::Ghub, "bloccaGhub", "bloccaGhubNota"), (crate::sistema::Programma::Armoury, "bloccaArmoury", "bloccaArmouryNota")];
+/// I colori che si possono scegliere a mano; il primo lascia dire al mouse.
+pub const COLORI_MOUSE: [(&str, &str); 4] = [("", "automatico"), ("black", "c_000000"), ("white", "c_ffffff"), ("magenta", "magenta")];
 
 impl App {
     /// La foto è arrivata: diventa lo sfondo dello stile personale, che è quello in uso.
@@ -39,6 +44,7 @@ impl App {
             0 => io.pagina_aspetto(ui, q),
             1 => io.pagina_vetro(ui, q),
             2 => io.pagina_generali(ui, q),
+            4 if io.scheda.is_some() => io.pagina_scheda(ui, q),
             _ => io.pagina_lingua(ui, q),
         });
     }
@@ -227,7 +233,21 @@ impl App {
         if ui.pulsante(id("apri layout"), b, t("personalizza"), Peso::Secondario, false) {
             self.apri_pannello_da(ui, crate::app::Pannello::Layout, b);
         }
-        rb.basso()
+        // Di solito il mouse dice da solo di che colore è: la scelta si mostra quando non lo dice, o a chi l'ha già fatta.
+        let serve = self.mouse().is_some_and(|m| m.modello != "g502" && m.tinta == crate::mouse::Tinta::Ignota) || !self.pref.mouse_color.is_empty();
+        if !serve {
+            return rb.basso();
+        }
+        let r = rett(x.x, rb.basso() + 12., x.l, 68.);
+        ui.t.lastra(r, TONDO, &tema);
+        let q = rett(r.x + 24., r.y + 5., r.l - 48., 58.);
+        let voci: Vec<String> = COLORI_MOUSE.iter().map(|c| t(c.1).into()).collect();
+        let ls = ui.larghezza_segmenti(&voci, 40.);
+        ui.etichetta(rett(q.x, q.y, q.l - ls - 16., q.a), t("coloreMouse"), t("coloreMouseNota"), 1.);
+        if let Some(i) = ui.segmenti(id("colore mouse"), rett(q.destra() - ls, q.cy() - 20., ls, 40.), &voci, COLORI_MOUSE.iter().position(|c| c.0 == self.pref.mouse_color), t("coloreMouse"), false) {
+            self.cambia_pref(|p| p.mouse_color = COLORI_MOUSE[i].0.into());
+        }
+        r.basso()
     }
 
     /// La parte illustrata di una scheda, quella che il contorno abbraccia.
@@ -491,6 +511,30 @@ impl App {
             self.cambia_pref(|p| p.auto_update ^= true);
         }
         y = r.basso() + 24.;
+        // Gli altri programmi, tenuti chiusi per sempre. Lo stato è quello di Windows, riletto ogni tanto.
+        if ui.s.ora - self.blocchi.1 > 2000. {
+            self.blocchi = (PROGRAMMI.map(|p| crate::blocca::stato(p.0)), ui.s.ora);
+        }
+        let ci_sono: Vec<usize> = (0..2).filter(|i| self.blocchi.0[*i] != crate::blocca::Stato::Assente).collect();
+        if !ci_sono.is_empty() {
+            ui.testo(x.x + 24., y, t("altriProgrammi"), Stile::Secondario, tema.secondario, Allinea::Inizio);
+            y += 24.;
+            let r = rett(x.x, y, x.l, ci_sono.len() as f32 * RIGA + 12.);
+            ui.t.lastra(r, TONDO, &tema);
+            for (n, i) in ci_sono.into_iter().enumerate() {
+                let q = rett(r.x + 24., r.y + 6. + n as f32 * RIGA, r.l - 48., RIGA);
+                if n > 0 {
+                    ui.filo(q.x, q.y, q.l);
+                }
+                let ((p, nome, nota), su) = (PROGRAMMI[i], self.blocchi.0[i] == crate::blocca::Stato::Bloccato);
+                let nota = if self.bloccando == Some(p) { t("attesaPermesso") } else { t(nota) };
+                if ui.riga_interruttore(idn("blocca", i), q, t(nome), nota, su, self.bloccando.is_some()) {
+                    self.bloccando = Some(p);
+                    self.effetti.push(Effetto::Blocca(p, !su));
+                }
+            }
+            y = r.basso() + 24.;
+        }
         // Ciò che si era impostato negli altri programmi, portato qui con un tasto.
         ui.testo(x.x + 24., y, t("trasferimento"), Stile::Secondario, tema.secondario, Allinea::Inizio);
         let r = rett(x.x, y + 24., x.l, 2. * RIGA + 12.);

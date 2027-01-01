@@ -18,6 +18,8 @@
 - Button groups that switch on by themselves when a game comes to the front
 - Macros recorded by pressing the keys, with real or even timing
 - The profiles stored inside the mouse: read, edit, and write after you confirm. Aero saves a copy on the PC first
+- The mouse in its real color, with the battery time left and a wheel that turns with yours
+- BHOP, from 100 to 1000 ms, if the firmware of the mouse has it
 
 **Keyboard**
 
@@ -25,6 +27,10 @@
 - The six profiles inside the keyboard, one click away
 - Locks for the Windows key, Alt + Tab, Alt + F4 and Shift + Tab while you play
 - Aura Sync for the other ASUS lights, if Armoury Crate is installed
+
+**ASUS motherboard**
+
+- Model, BIOS and support page, the Windows power plan, and the speed of each fan, within limits that stay safe. Fans need administrator permission, and this part is new: it has not been tried on a real board yet
 
 **Aero itself**
 
@@ -55,12 +61,13 @@ On first start you can bring along what you already had: speeds and polling rate
 
 - Logitech PRO X SUPERLIGHT 2, G502 HERO, G305
 - ASUS ROG Falchion Ace
+- ASUS motherboards, starting with PRIME Z370-P and TUF B650
 
 Windows 10 and 11, 64 bit. This is a beta, tested mostly on Windows 11 with a PRO X SUPERLIGHT 2 and a Falchion Ace. The G502 HERO, the G305 and Windows 10 have had less testing.
 
 ## Good to know
 
-- Close G HUB while you use Aero: both write to the same mouse. Aero tells you when it is open, and can close it for you.
+- Close G HUB while you use Aero: both write to the same mouse. Aero tells you when it is open, and can close it for you. Settings, General can also keep G HUB and Armoury Crate closed after a restart, and put everything back.
 - Macros and button actions need Aero running, also from the tray.
 - With Aero closed, the keyboard goes back to its own version of the effect.
 - For the effects that react to typing, and for macros, Aero asks Windows which keys and buttons are down. Key presses for the effects stay in memory for a few seconds and are never saved or sent.
@@ -69,7 +76,7 @@ Windows 10 and 11, 64 bit. This is a beta, tested mostly on Windows 11 with a PR
 
 ## Pictures of mice and keyboards
 
-Aero ships no manufacturer photo. With the realistic look it uses the pictures it finds on your PC, from G HUB and Armoury Crate or in the `foto` folder of its data (`superlight2.png`, `g502.png`, `g305.png`), and draws its own where there is none.
+Aero ships no manufacturer photo. With the realistic look it uses the pictures it finds on your PC, from G HUB and Armoury Crate or in the `foto` folder of its data (`superlight2.png`, `g502.png`, `g305.png`, and `superlight2-white.png` for a white one), and draws its own where there is none.
 
 ## Build
 
