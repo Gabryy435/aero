@@ -247,12 +247,20 @@ impl App {
     }
 
     /// Il predefinito e i cinque profili, ognuno con la luce che Aero ricorda; in fondo il salvataggio nella tastiera.
+    /// La luce che Armoury Crate aveva in questo profilo, se è diversa da quella di adesso.
+    fn luce_di_armoury(&self) -> Option<crate::keyboard::Frame> {
+        let n = self.profilo_ora()?;
+        let sua = self.la_fuori.armoury.get(&n)?;
+        let uguale = serde_json::from_value::<crate::keyboard::Frame>(self.luce_k()["profiles"][n.to_string()].clone()).is_ok_and(|f| crate::keyboard::Frame { pace: None, ..f } == *sua);
+        (!uguale).then(|| sua.clone())
+    }
     fn voci_profilo_tastiera(&self) -> Vec<V> {
         let lu = self.luce_k();
         let ora = self.profilo_ora();
         let luce = |n: u8| Self::luce_del_profilo(&lu, n);
         [6u8, 1, 2, 3, 4, 5].into_iter().map(|n| V { nota: luce(n), qui: ora == Some(n), ..v(idn("profilo t", n.into()), crate::tastiera_vista::nome_profilo(n)) })
-            .chain([V { stacco: true, spento: lu["accepted"].is_null() || lu["stored"] == true, ..v(idn("profilo t", 9), t(if lu["stored"] == true { "salvataTastiera" } else { "salvaTastiera" })) }]).collect()
+            .chain([V { stacco: true, spento: lu["accepted"].is_null() || lu["stored"] == true, ..v(idn("profilo t", 9), t(if lu["stored"] == true { "salvataTastiera" } else { "salvaTastiera" })) }])
+            .chain((!self.la_fuori.armoury.is_empty()).then(|| V { spento: self.luce_di_armoury().is_none(), ..v(idn("profilo t", 8), t("riprendiArmoury")) })).collect()
     }
 
     fn voci_menu(&self, m: &Menu) -> Vec<V> {
@@ -411,6 +419,9 @@ impl App {
             Menu::ProfiloTastiera => match quale("profilo t") {
                 Some(n @ 1..=6) if self.profilo_ora() != Some(n as u8) => self.effetti.push(Effetto::Luci(crate::luci::Lavoro::Profilo(n as u8))),
                 Some(9) => self.effetti.push(Effetto::Luci(crate::luci::Lavoro::Salva)),
+                Some(8) => if let Some(f) = self.luce_di_armoury() {
+                    self.riprendi_luce(&f);
+                },
                 _ => {}
             },
             Menu::MacroAltro => match quale("macro m") {

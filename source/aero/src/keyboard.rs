@@ -408,6 +408,22 @@ impl Connected {
         Ok(())
     }
 
+    /// The lighting of the profile just chosen. While Aero paints, and for an effect it paints itself, nothing is written: what
+    /// comes back is what is owed to the keyboard if the painting does not go on.
+    fn bring_back(&mut self, usb: &dyn Usb, painting: bool) -> Result<Option<(String, Frame)>, String> {
+        match self.saved.clone().filter(|c| painting && c.provider == "hid" && c.frame.running_effect() != "static") {
+            Some(choice) => {
+                let owed = (self.instance.clone(), choice.frame.clone());
+                self.accepted = Some(choice);
+                self.stored = false;
+                self.following = true;
+                self.status = "controlled".into();
+                Ok(Some(owed))
+            }
+            None => self.restore(usb).map(|()| None),
+        }
+    }
+
     /// The keyboard runs a different effect than the one it last accepted from Aero:
     /// Armoury Crate, another program or a key combination changed it afterwards.
     fn overridden(&self) -> bool {
@@ -457,6 +473,9 @@ pub struct Controller {
     interrupt: Arc<Interrupt>,
     /// The keyboard and lighting Aero is animating key by key right now.
     streaming: Option<(String, Frame)>,
+    /// The lighting of a profile just chosen while Aero was painting: the next painted frame shows it, and only if none comes
+    /// it is written to the keyboard. Writing it anyway would make the keys flash twice at every change.
+    owed: Option<(String, Frame)>,
     /// The colors the keys already show, and when all of them were last sent: only what changed travels.
     shown: (Vec<[u8; 4]>, std::time::Instant),
     /// Where the note about painting lives, known from the first scan.
@@ -481,6 +500,7 @@ impl Controller {
             read_only,
             interrupt,
             streaming: None,
+            owed: None,
             note: None,
             shown: (vec![], std::time::Instant::now()),
             dark: Vec::new(),
@@ -563,11 +583,11 @@ impl Controller {
         if self.streaming.as_ref().is_none_or(|(i, f)| *i != instance || *f != frame) {
             self.streaming = None;
             self.shown.0.clear();
-            let mut parked = Frame { effect: "static".into(), random: false, ..frame.clone() };
-            if frame.wants_touches() {
-                // Here the keys at rest are dark: parking on a color would flash the whole keyboard.
-                parked.color = "#000000".into();
-            }
+            // Parked on the average of the frame that follows: dark effects stay dark and bright ones stay bright, so the change
+            // does not flash.
+            let mean = |c: usize| (leds.iter().map(|l| u32::from(l[c])).sum::<u32>() / leds.len() as u32) as u8;
+            let color = if frame.wants_touches() { "#000000".into() } else { format!("#{:02X}{:02X}{:02X}", mean(1), mean(2), mean(3)) };
+            let parked = Frame { color, effect: "static".into(), random: false, ..frame.clone() };
             // Written before touching the keyboard, so there is no moment without it.
             if let Some(note) = &self.note {
                 let _ = note.parent().map(fs::create_dir_all);
@@ -586,6 +606,7 @@ impl Controller {
         }
         self.shown.0 = if sent { leds } else { vec![] };
         if sent {
+            self.owed = None;
             self.streaming = Some((instance, frame));
         } else {
             // Unplugged or busy: let go without writing anything else.
@@ -619,7 +640,8 @@ impl Controller {
             return true;
         }
         // What was being painted belongs to the profile just left: let go without writing it back.
-        if self.streaming.take().is_some() {
+        let painting = self.streaming.take().is_some() || self.owed.take().is_some();
+        if painting {
             self.usb.end_direct();
         }
         self.shown.0.clear();
@@ -629,15 +651,21 @@ impl Controller {
         k.stored = false;
         k.status = "ready".into();
         k.follow_profile(Some(now));
-        if self.read_only || k.restore(&*self.usb).is_ok() {
-            self.forget_painting();
+        if self.read_only {
+            return true;
+        }
+        if let Ok(owed) = k.bring_back(&*self.usb, painting) {
+            self.owed = owed;
+            if self.owed.is_none() {
+                self.forget_painting();
+            }
         }
         true
     }
 
     /// Hands the animation back to the keyboard's own effect.
     pub fn stop_stream(&mut self) {
-        if let Some((instance, frame)) = self.streaming.take() {
+        if let Some((instance, frame)) = self.streaming.take().or(self.owed.take()) {
             self.usb.end_direct();
             if self.usb.apply(&instance, &frame).is_ok() {
                 self.forget_painting();
@@ -732,11 +760,20 @@ impl Controller {
         if takeover {
             self.interrupt.arm();
         }
+        let mut painting = false;
         match request.command.as_str() {
             "scan" | "getKeyboardLighting" => {}
             // The new lighting replaces whatever was being painted: no need to restore the old one first.
             "setKeyboardLighting" => {
+                self.owed = None;
                 if self.streaming.take().is_some() {
+                    self.usb.end_direct();
+                }
+            }
+            // The lighting of the profile being left is not written back: it would show for a moment on the new one.
+            "setKeyboardProfile" => {
+                painting = self.streaming.take().is_some() || self.owed.take().is_some();
+                if painting {
                     self.usb.end_direct();
                 }
             }
@@ -744,7 +781,7 @@ impl Controller {
             _ => self.stop_stream(),
         }
         let lights = request.command == "setKeyboardLighting";
-        let result = self.execute_inner(request);
+        let result = self.execute_inner(request, painting);
         if lights && result.is_ok() {
             self.forget_painting();
         }
@@ -755,7 +792,7 @@ impl Controller {
         result
     }
 
-    fn execute_inner(&mut self, request: Request) -> Result<(), String> {
+    fn execute_inner(&mut self, request: Request, painting: bool) -> Result<(), String> {
         let command = request.command.as_str();
         if command == "suspend" {
             self.device = None;
@@ -841,7 +878,8 @@ impl Controller {
             k.stored = false;
             k.status = "ready".into();
             k.follow_profile(Some(profile as u8));
-            return k.restore(&*self.usb);
+            self.owed = k.bring_back(&*self.usb, painting)?;
+            return Ok(());
         }
         if command == "importKeyboardLighting" {
             if self.aura.has_control() || !k.hid_available || k.status == "ambiguous" {
@@ -878,6 +916,7 @@ impl Controller {
             self.dark.clear();
         }
         self.last_frame.clear();
+        let taking = payload["takeover"] == true;
         let frame: Frame = serde_json::from_value(payload).map_err(|_| "invalidValues")?;
         frame.validate(provider)?;
         if provider == "hid" {
@@ -947,7 +986,9 @@ impl Controller {
         if k.seen.is_none() {
             k.seen = self.usb.active();
         }
-        if provider == "hid" && let Some(p) = k.seen {
+        // Chosen with Aura in control it still belongs to this profile: coming back to it must not lose it. Taking control is not
+        // a choice of lighting, and there an effect that answers to the keys has already become a plain color.
+        if let Some(p) = k.seen.filter(|_| !taking) {
             k.profiles.insert(p, choice.frame.clone());
         }
         save(&request.data_directory, &k.instance, &choice, &k.profiles).map_err(|_| "saveFailed")?;
@@ -1350,6 +1391,35 @@ mod tests {
         desk.set("hid", "static").unwrap();
     }
 
+    /// Changing profile while Aero paints: the old lighting is not written back and the new one is not written before being
+    /// painted, so nothing flashes. If the painting stops right there, the keyboard still gets its lighting.
+    #[test]
+    fn changing_profile_while_painting_does_not_flash() {
+        for interrupted in [false, true] {
+            let mut desk = Desk::new(if interrupted { "no-flash-stop" } else { "no-flash" });
+            desk.bench.world().profile = Some(1);
+            desk.set("hid", "rainDrop").unwrap();
+            let id = desk.keyboard()["id"].clone();
+            desk.send("setKeyboardProfile", json!({"keyboardId": id, "profile": 2})).unwrap();
+            desk.set("hid", "wave").unwrap();
+            let paint = |desk: &mut Desk| desk.controller.as_mut().unwrap().stream(&mut |_| vec![[1, 0, 0, 0], [2, 200, 0, 0]]);
+            assert!(paint(&mut desk));
+            let before = desk.log().len();
+            desk.send("setKeyboardProfile", json!({"keyboardId": id, "profile": 1})).unwrap();
+            assert_eq!(desk.log()[before..], ["profile 1"], "nothing else is written");
+            assert_eq!((desk.light()["accepted"]["effect"].clone(), desk.light()["overridden"].clone()), (json!("rainDrop"), json!(false)));
+            if interrupted {
+                desk.controller.as_mut().unwrap().stop_stream();
+                assert!(desk.log().last().unwrap().ends_with("rainDrop"));
+            } else {
+                assert!(paint(&mut desk));
+                let parked = desk.log()[before + 1].clone();
+                assert!(parked.contains("#640000") && parked.ends_with("static"), "parked on the average color: {parked}");
+                assert!(desk.log()[before + 2].starts_with("direct"));
+            }
+        }
+    }
+
     /// Fn and a letter: Aero notices by itself, lets go of the old colors without writing them, and brings the new ones.
     #[test]
     fn a_profile_changed_on_the_keyboard_brings_its_lighting() {
@@ -1371,11 +1441,13 @@ mod tests {
         desk.bench.world().profile = Some(4);
         assert!(follow(&mut desk));
         assert!(desk.light()["accepted"].is_null() && desk.light()["profile"] == 4);
-        // The same while Aura paints, where the effects that answer to the keys become their color.
+        // The same while Aura paints, where the effects that answer to the keys become their color. Taking control does not
+        // change what the profile holds.
         desk.bench.world().profile = Some(2);
         follow(&mut desk);
         desk.set("hid", "reactive").unwrap();
         desk.set("aura", "cycle").unwrap();
+        assert_eq!(desk.light()["profiles"]["2"]["effect"], "reactive");
         desk.bench.world().profile = Some(1);
         assert!(follow(&mut desk));
         assert_eq!((desk.light()["accepted"]["effect"].clone(), desk.light()["accepted"]["provider"].clone()), (json!("breathing"), json!("aura")));
@@ -1592,7 +1664,7 @@ mod tests {
         desk.set("hid", "breathing").unwrap();
         assert!(stream(&mut desk, &mut paint) && stream(&mut desk, &mut paint));
         // The same picture twice travels once; then a single key changes, and only that one does.
-        assert_eq!(desk.log(), ["usb #A879FF 60 breathing", "usb #A879FF 60 static", "direct 69"]);
+        assert_eq!(desk.log(), ["usb #A879FF 60 breathing", "usb #010203 60 static", "direct 69"]);
         let mut one = |f: &Frame| { let mut v = paint(f); v[7][1] ^= 0x40; v };
         assert!(stream(&mut desk, &mut one));
         assert_eq!(desk.log().last().map(String::as_str), Some("direct 1"));

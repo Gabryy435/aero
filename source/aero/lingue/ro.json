@@ -687,8 +687,9 @@
  "novita": "Noutăți",
  "novitaDi": "Noutăți în {n}",
  "continua": "Continuă",
- "nvProfili": "Fn și o literă schimbă cu adevărat profilul|A, S, D, F și G sunt profilurile 1-5, H cel implicit. Merge și cu fereastra închisă și cu Aura Sync",
  "nuovaVersione": "Versiune nouă disponibilă: {n}",
- "nvAnteprime": "Previzualizări constante|Efectele mici nu mai sacadează: ritmul ține cont și de placa video",
- "nvAvviso": "Versiunile noi în Home|Apare un anunț cu butonul Actualizează: un clic și Aero repornește actualizat"
+ "riprendiArmoury": "Readu lumina din Armoury Crate",
+ "nvFrecce": "Fn și săgețile|Sus și jos schimbă luminozitatea, stânga și dreapta efectul. Și cu fereastra închisă",
+ "nvLampi": "Schimbare curată a profilului|Când treci de la un profil la altul, tastatura nu mai arată o clipă lumina veche",
+ "nvArmoury": "Lumina din Armoury Crate|Din meniul Profil, sus în pagina tastaturii, readuci ce avea profilul acolo"
 }

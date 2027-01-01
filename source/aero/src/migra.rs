@@ -338,7 +338,7 @@ impl crate::app::App {
         *self.sorgenti.get_or_insert_with(sorgenti)
     }
 
-    fn guarda_fuori(&mut self, ora: f64) {
+    pub fn guarda_fuori(&mut self, ora: f64) {
         if ora - self.la_fuori.quando < RILEGGI {
             return;
         }

@@ -687,8 +687,9 @@
  "novita": "What's new",
  "novitaDi": "What's new in {n}",
  "continua": "Continue",
- "nvProfili": "Fn and a letter really change profile|A, S, D, F and G are profiles 1 to 5, H is the default one. It works with the window closed and with Aura Sync too",
  "nuovaVersione": "New version available: {n}",
- "nvAnteprime": "Steady previews|The small effects no longer stutter: the pace now counts the graphics card too",
- "nvAvviso": "New versions on the Home page|A notice appears with an Update button: one click and Aero restarts updated"
+ "riprendiArmoury": "Bring back the Armoury Crate light",
+ "nvFrecce": "Fn and the arrows|Up and down change the brightness, left and right the effect. With the window closed too",
+ "nvLampi": "Clean profile change|Going from one profile to another, the keyboard no longer shows the old lighting for a moment",
+ "nvArmoury": "The Armoury Crate lighting|From the Profile menu, at the top of the keyboard page, bring back what the profile had there"
 }

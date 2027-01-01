@@ -1297,6 +1297,35 @@ mod prove {
         esegui(Path::new("target/solo"), Some(&quali));
     }
 
+    /// Fn e le frecce: quarti di luminosità, giro degli effetti, e mai durante una presa di Aura.
+    #[test]
+    fn fn_e_le_frecce_cambiano_luce_ed_effetto() {
+        use crate::falchion::Shortcut::{Brightness, Effect};
+        use crate::luci::Lavoro;
+        let mut b = Banco::nuovo(1240., 780., 1.);
+        b.app.luci.tastiera = Some(super::tastiera_di_prova());
+        b.app.adotta_luci();
+        let chiesta = |b: &mut Banco| std::mem::take(&mut b.app.effetti).into_iter().filter_map(|e| if let Effetto::Luci(Lavoro::Imposta { quadro, .. }) = e { Some((quadro.effect, quadro.brightness)) } else { None }).collect::<Vec<_>>();
+        let stat = |l: u8| vec![("static".to_string(), l)];
+        // Da sessanta si va ai quarti vicini, poi fino ai due estremi.
+        for (d, luce) in [(1, Some(75)), (1, Some(100)), (1, None), (-1, Some(75)), (-1, Some(50)), (-1, Some(25)), (-1, Some(0)), (-1, None), (1, Some(25))] {
+            b.app.freccia_con_fn(Brightness(d));
+            assert_eq!(chiesta(&mut b), luce.map_or(vec![], stat), "{d}");
+        }
+        b.app.freccia_con_fn(Effect(1));
+        assert_eq!(chiesta(&mut b)[0].0, "breathing");
+        b.app.freccia_con_fn(Effect(-1));
+        b.app.freccia_con_fn(Effect(-1));
+        assert_eq!(chiesta(&mut b).last().unwrap().0, "rainDrop", "prima del primo viene l'ultimo");
+        b.app.luci.in_corso = Some(Lavoro::Imposta { quadro: b.app.quadro_luci.quadro(), presa: true, tutti: false });
+        b.app.freccia_con_fn(Effect(1));
+        assert!(chiesta(&mut b).is_empty());
+        b.app.luci.in_corso = None;
+        b.app.luci.tastiera = None;
+        b.app.freccia_con_fn(Brightness(1));
+        assert!(chiesta(&mut b).is_empty());
+    }
+
     /// L'avviso della Home: un clic solo, a qualunque punto sia lo scaricamento.
     #[test]
     fn un_clic_sull_avviso_aggiorna() {

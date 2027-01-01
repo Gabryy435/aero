@@ -2,6 +2,19 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.6.0-beta
+
+**New**
+
+- Fn and the arrows on the Falchion Ace: up and down change the brightness, left and right the effect, also with the window closed
+- The Profile menu of the keyboard can bring back the lighting a profile had in Armoury Crate
+
+**Fixed**
+
+- Changing keyboard profile no longer flashes: the lighting of the old profile was written once more, and the new one was shown as a plain color first
+- A lighting chosen while Aura Sync is on is kept with its profile. Before, it was lost when you came back to that profile
+- The profile button and the line below the keyboard no longer blink at every change
+
 ## 1.5.0-beta
 
 **New**

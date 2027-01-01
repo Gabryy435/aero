@@ -687,8 +687,9 @@
  "novita": "Neuheiten",
  "novitaDi": "Neu in der {n}",
  "continua": "Weiter",
- "nvProfili": "Fn und ein Buchstabe wechseln jetzt wirklich das Profil|A, S, D, F und G sind die Profile 1 bis 5, H ist das Standardprofil. Auch bei geschlossenem Fenster und mit Aura Sync",
  "nuovaVersione": "Neue Version verfügbar: {n}",
- "nvAnteprime": "Gleichmäßige Vorschauen|Die kleinen Effekte ruckeln nicht mehr: das Tempo berücksichtigt jetzt auch die Grafikkarte",
- "nvAvviso": "Neue Versionen auf der Startseite|Ein Hinweis mit der Taste Aktualisieren: ein Klick, und Aero startet aktualisiert neu"
+ "riprendiArmoury": "Licht aus Armoury Crate zurückholen",
+ "nvFrecce": "Fn und die Pfeile|Hoch und runter ändern die Helligkeit, links und rechts den Effekt. Auch bei geschlossenem Fenster",
+ "nvLampi": "Sauberer Profilwechsel|Beim Wechsel zeigt die Tastatur nicht mehr kurz das alte Licht",
+ "nvArmoury": "Das Licht aus Armoury Crate|Im Menü Profil, oben auf der Tastaturseite, holst du zurück, was das Profil dort hatte"
 }

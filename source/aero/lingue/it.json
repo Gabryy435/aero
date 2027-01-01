@@ -687,8 +687,9 @@
  "novita": "Novità",
  "novitaDi": "Novità della {n}",
  "continua": "Continua",
- "nvProfili": "Fn e una lettera cambiano davvero profilo|A, S, D, F e G sono i profili da 1 a 5, H quello predefinito. Funziona anche a finestra chiusa e con Aura Sync",
  "nuovaVersione": "Nuova versione disponibile: {n}",
- "nvAnteprime": "Anteprime regolari|Gli effetti in miniatura non vanno più a singhiozzo: il ritmo tiene conto anche della scheda video",
- "nvAvviso": "Le versioni nuove nella Home|Appare un avviso con il tasto Aggiorna: un clic e Aero si riavvia aggiornata"
+ "riprendiArmoury": "Riprendi la luce di Armoury Crate",
+ "nvFrecce": "Fn e le frecce|Su e giù cambiano la luminosità, destra e sinistra l’effetto. Anche a finestra chiusa",
+ "nvLampi": "Cambio di profilo pulito|Passando da un profilo all’altro la tastiera non mostra più per un attimo la luce vecchia",
+ "nvArmoury": "Le luci di Armoury Crate|Dal menu Profilo, in alto nella pagina della tastiera, riprendi quella che il profilo aveva lì"
 }

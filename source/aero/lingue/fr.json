@@ -687,8 +687,9 @@
  "novita": "Nouveautés",
  "novitaDi": "Nouveautés de la {n}",
  "continua": "Continuer",
- "nvProfili": "Fn et une lettre changent vraiment de profil|A, S, D, F et G sont les profils 1 à 5, H celui par défaut. Même fenêtre fermée et avec Aura Sync",
  "nuovaVersione": "Nouvelle version disponible : {n}",
- "nvAnteprime": "Aperçus réguliers|Les petits effets ne saccadent plus : le rythme tient compte aussi de la carte graphique",
- "nvAvviso": "Les nouvelles versions sur l'accueil|Un avis apparaît avec le bouton Mettre à jour : un clic et Aero redémarre à jour"
+ "riprendiArmoury": "Reprendre la lumière d’Armoury Crate",
+ "nvFrecce": "Fn et les flèches|Haut et bas changent la luminosité, gauche et droite l’effet. Même fenêtre fermée",
+ "nvLampi": "Changement de profil net|En passant d’un profil à l’autre, le clavier ne montre plus un instant l’ancien éclairage",
+ "nvArmoury": "L’éclairage d’Armoury Crate|Dans le menu Profil, en haut de la page du clavier, reprenez celui que le profil avait là-bas"
 }

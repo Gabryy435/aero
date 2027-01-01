@@ -824,6 +824,9 @@ impl Finestra {
             self.app.luci = luci;
         }
         self.app.adotta_luci();
+        for f in std::mem::take(&mut *self.luci.frecce.lock().unwrap()) {
+            self.app.freccia_con_fn(f);
+        }
         if let Some(e) = self.app.q.avviso.clone().filter(|e| ultimo.avviso.as_ref() != Some(e)) {
             let ora = crate::luci::orologio() * 1000.;
             self.app.avvisa(ora, errore(&e), true);

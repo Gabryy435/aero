@@ -118,14 +118,17 @@ pub struct Luci {
     coda: Arc<(Mutex<Coda>, Condvar)>,
     interrompi: Arc<Interrupt>,
     pub stato: Arc<Mutex<Stato>>,
+    /// Luminosità ed effetto chiesti con Fn e le frecce: li decide la finestra, che conosce la luce in uso.
+    pub frecce: Arc<Mutex<Vec<crate::falchion::Shortcut>>>,
     /// La finestra si vede: Aero accende i tasti uno per uno, in sincrono con le anteprime.
     segui: Arc<AtomicBool>,
     filo: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Luci {
-    pub fn avvia(dati: PathBuf, sola_lettura: bool, avvisa: impl Fn() + Send + 'static) -> Self {
+    pub fn avvia(dati: PathBuf, sola_lettura: bool, avvisa: impl Fn() + Send + Clone + 'static) -> Self {
         let coda = Arc::new((Mutex::new(Coda::default()), Condvar::new()));
+        let (frecce, dillo) = (Arc::new(Mutex::new(vec![])), avvisa.clone());
         let interrompi = Arc::new(Interrupt::default());
         let stato = Arc::new(Mutex::new(Stato::default()));
         let segui = Arc::new(AtomicBool::new(false));
@@ -307,21 +310,25 @@ impl Luci {
             .ok();
         // Fn e una lettera: la tastiera lo dice al PC ma da sola non cambia profilo, lo faceva Armoury Crate. Ora tocca ad Aero.
         if !sola_lettura {
-            let (c, s) = (Arc::downgrade(&coda), stato.clone());
+            let (c, s, frecce) = (Arc::downgrade(&coda), stato.clone(), frecce.clone());
             let _ = std::thread::Builder::new().name("Aero Fn".into()).spawn(move || {
-                crate::falchion::listen_for_profiles(
+                crate::falchion::listen_for_shortcuts(
                     || c.upgrade().is_some_and(|c| !c.0.lock().unwrap().fine),
-                    |p| {
+                    |chiesto| {
                         let c_e = s.lock().unwrap().tastiera.is_some();
-                        if let Some(c) = c.upgrade().filter(|_| c_e) {
+                        let Some(c) = c.upgrade().filter(|_| c_e) else { return };
+                        if let crate::falchion::Shortcut::Profile(p) = chiesto {
                             c.0.lock().unwrap().altro = Some(Lavoro::Profilo(p));
                             c.1.notify_one();
+                        } else {
+                            frecce.lock().unwrap().push(chiesto);
+                            dillo();
                         }
                     },
                 )
             });
         }
-        Self { coda, interrompi, stato, segui, filo }
+        Self { coda, interrompi, stato, frecce, segui, filo }
     }
 
     pub fn manda(&self, l: Lavoro) {

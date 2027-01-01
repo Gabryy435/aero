@@ -53,7 +53,7 @@ impl Cornice {
             direzione: DIRECTIONS.iter().position(|d| *d == q.direction).unwrap_or(1), ultima_luce: q.brightness.clamp(1, 100), toccata: false,
         }
     }
-    fn quadro(&self) -> Frame {
+    pub fn quadro(&self) -> Frame {
         let h = |c: u32| format!("#{c:06X}");
         let (n, _, _, _) = usa(self.effetto);
         let v: Vec<String> = self.colori.iter().take(n.max(1)).map(|c| h(*c)).collect();
@@ -174,6 +174,35 @@ impl App {
             });
         }
     }
+    /// Fn e le frecce sulla tastiera: su e giù la luminosità, a quarti come faceva lei, destra e sinistra l'effetto.
+    pub fn freccia_con_fn(&mut self, f: crate::falchion::Shortcut) {
+        use crate::falchion::Shortcut;
+        let lu = self.luce_k();
+        let in_presa = matches!(self.luci.in_corso, Some(Lavoro::Imposta { presa: true, .. } | Lavoro::Rilascia));
+        if in_presa || !matches!(lu["status"].as_str(), Some("ready" | "controlled")) || !(lu["canRelease"] == true || lu["hidAvailable"] == true) {
+            return;
+        }
+        match f {
+            Shortcut::Brightness(d) => {
+                let z = &mut self.quadro_luci;
+                let luce = if d > 0 { (z.luce / 25 + 1) * 25 } else { z.luce.saturating_sub(1) / 25 * 25 }.min(100);
+                if luce != z.luce {
+                    z.luce = luce;
+                    self.manda_luci(false);
+                }
+            }
+            Shortcut::Effect(d) => {
+                // Con Aura sono di meno: si gira solo fra quelli che si possono avere.
+                let offerti: Vec<usize> = (0..EFFECTS.len()).filter(|&i| lu["effects"].as_array().is_none_or(|v| v.iter().any(|e| e == EFFECTS[i]))).collect();
+                let n = offerti.len() as i32;
+                if n > 0 {
+                    let qui = offerti.iter().position(|e| *e == self.quadro_luci.effetto).unwrap_or(0) as i32;
+                    self.scegli_effetto(offerti[(qui + i32::from(d)).rem_euclid(n) as usize]);
+                }
+            }
+            Shortcut::Profile(_) => {}
+        }
+    }
     pub fn manda_luci(&mut self, presa: bool) {
         self.passo_fatto("light");
         let c = &mut self.quadro_luci;
@@ -219,7 +248,8 @@ impl App {
         if x + largo > fino {
             return x - 10.;
         }
-        let spenta = lu["hidAvailable"] != true || lu["canRelease"] == true || self.luci.in_corso.is_some();
+        // Mentre una luce o un profilo sono in viaggio resta com'è: spegnersi e riaccendersi in un attimo si vede come un lampo.
+        let spenta = lu["hidAvailable"] != true || self.luci.in_corso.as_ref().is_some_and(|l| !matches!(l, Lavoro::Profilo(_) | Lavoro::Imposta { presa: false, .. }));
         let aperta = matches!(self.menu, Some((Menu::ProfiloTastiera, _)));
         // Il rinculo è quello della goccia che ne esce, ma solo mentre è la sua.
         let r = rett(x, 14., largo, 40.);
@@ -227,6 +257,8 @@ impl App {
         let (g, _) = ui.molla(id("rinculo menu"), 0., 161., 13.5);
         let viva = if suo { r.stringi(-r.a / 2. * g.clamp(-0.1, 0.3)) } else { r };
         if ui.tendina(id("isola profilo"), viva, &nome, t("profilo"), aperta, spenta) {
+            // Che cosa teneva Armoury Crate si rilegge solo quando serve saperlo.
+            self.guarda_fuori(ui.s.ora);
             self.apri_menu(ui, Menu::ProfiloTastiera, r, Some(idn("profilo t", ora.into())));
         }
         r.destra()
@@ -373,6 +405,13 @@ impl App {
             if let Some(j) = mosso.or((s.clic && !qui).then_some(i)) {
                 self.scegli_effetto(offerti[j]);
             }
+        }
+    }
+    /// Mette una luce già fatta nel profilo in uso.
+    pub fn riprendi_luce(&mut self, f: &crate::keyboard::Frame) {
+        if let Some(c) = serde_json::to_value(f).ok().as_ref().and_then(leggi) {
+            self.quadro_luci = c;
+            self.manda_luci(false);
         }
     }
     pub fn scegli_effetto(&mut self, e: usize) {
@@ -719,7 +758,8 @@ impl App {
             (k("auraConnecting"), false)
         } else if let Some(e) = &self.luci.errore {
             (if e == "readOnly" { t("e_solaLettura").into() } else if e == "notExposed" && !aura { k("unknown") } else { k(e) }, !annullato)
-        } else if self.luci.in_corso.is_some() {
+        } else if self.luci.in_corso.as_ref().is_some_and(|l| !matches!(l, Lavoro::Profilo(_))) {
+            // Un cambio di profilo dura un attimo: scriverlo farebbe solo lampeggiare la riga.
             (k(if self.luci.in_corso == Some(Lavoro::Leggi) { "unprobed" } else { "pending" }), false)
         } else if lu["auraStopped"] == true {
             (k("auraStopped"), true)

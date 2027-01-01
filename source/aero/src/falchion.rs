@@ -114,16 +114,34 @@ fn open_vendor(id: &str) -> Result<File, String> {
 const FN: (usize, u8) = (1, 0x80);
 const LETTERS: [(usize, u8); 6] = [(5, 0x10), (6, 0x20), (7, 0x40), (8, 0x80), (10, 0x01), (11, 0x02)];
 
-/// The profile asked for by this state of the keys: Fn and exactly one of the six letters. The other keys are not looked at.
-fn asked(report: &[u8]) -> Option<u8> {
-    let down = |(byte, mask): (usize, u8)| report.get(byte).is_some_and(|b| b & mask != 0);
-    let mut letters = (0..6).filter(|&i| down(LETTERS[i]));
-    let one = letters.next().filter(|_| down(FN))?;
-    letters.next().is_none().then_some(one as u8 + 1)
+/// Up, down, left and right in the same map.
+const ARROWS: [(usize, u8); 4] = [(20, 0x04), (20, 0x08), (19, 0x04), (20, 0x10)];
+
+/// What Fn and another key ask for. Everything here used to be done by Armoury Crate: the keyboard only reports the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Profile(u8),
+    /// One step brighter or dimmer.
+    Brightness(i8),
+    /// The next effect, or the one before.
+    Effect(i8),
 }
 
-/// Waits for Fn and a letter for as long as `go` says so, and reports each press once. Nothing of what is typed is kept.
-pub fn listen_for_profiles(go: impl Fn() -> bool, mut pressed: impl FnMut(u8)) {
+/// The shortcut in this state of the keys: Fn and exactly one of the ten keys that go with it. The others are not looked at.
+fn asked(report: &[u8]) -> Option<Shortcut> {
+    let down = |(byte, mask): (usize, u8)| report.get(byte).is_some_and(|b| b & mask != 0);
+    if !down(FN) {
+        return None;
+    }
+    let letters = LETTERS.iter().enumerate().map(|(i, k)| (*k, Shortcut::Profile(i as u8 + 1)));
+    let arrows = ARROWS.into_iter().zip([Shortcut::Brightness(1), Shortcut::Brightness(-1), Shortcut::Effect(-1), Shortcut::Effect(1)]);
+    let mut held = letters.chain(arrows).filter(|(k, _)| down(*k));
+    let one = held.next()?.1;
+    held.next().is_none().then_some(one)
+}
+
+/// Waits for Fn and another key for as long as `go` says so, and reports each press once. Nothing of what is typed is kept.
+pub fn listen_for_shortcuts(go: impl Fn() -> bool, mut pressed: impl FnMut(Shortcut)) {
     while go() {
         let keys = connected_ids().ok().filter(|ids| ids.len() == 1).and_then(|ids| open_keys(&ids[0]).ok());
         let Some((file, size)) = keys else {
@@ -461,12 +479,49 @@ mod tests {
     fn fn_and_a_letter_ask_for_a_profile() {
         let keys = |down: &[(usize, u8)]| { let mut r = [0u8; 22]; r[0] = 3; down.iter().for_each(|(b, m)| r[*b] |= m); asked(&r) };
         for (i, l) in LETTERS.into_iter().enumerate() {
-            assert_eq!(keys(&[FN, l]), Some(i as u8 + 1));
+            assert_eq!(keys(&[FN, l]), Some(Shortcut::Profile(i as u8 + 1)));
             assert_eq!(keys(&[l]), None, "typing the letter is only typing");
         }
         assert_eq!((keys(&[FN]), keys(&[]), keys(&[FN, LETTERS[0], LETTERS[1]])), (None, None, None));
         // Another key held by mistake does not matter, and a short report is not read past its end.
-        assert_eq!((keys(&[FN, LETTERS[2], (14, 8)]), asked(&[3, 0x80])), (Some(3), None));
+        assert_eq!((keys(&[FN, LETTERS[2], (14, 8)]), asked(&[3, 0x80])), (Some(Shortcut::Profile(3)), None));
+        assert_eq!(ARROWS.map(|a| keys(&[FN, a])), [Shortcut::Brightness(1), Shortcut::Brightness(-1), Shortcut::Effect(-1), Shortcut::Effect(1)].map(Some));
+        assert_eq!((keys(&[ARROWS[0]]), keys(&[FN, ARROWS[0], LETTERS[0]])), (None, None));
+    }
+
+    /// Which keys go with Fn, and whether the keyboard answers by itself with a media key. Anything pressed without Fn is skipped
+    /// before it is looked at.
+    #[test]
+    #[ignore]
+    fn live_fn_combinations() {
+        let seconds = std::env::var("AERO_SECONDI").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let id = connected_ids().unwrap().remove(0);
+        let start = Instant::now();
+        for name in instances("HID", r"HID\VID_0B05&PID_1A64&MI_02").unwrap() {
+            for path in hid::interface_paths(&name).unwrap_or_default() {
+                let Ok(file) = hid::open(&path) else { continue };
+                let Some(c) = hid::caps(&file).filter(|c| c.page == 0x0c || (c.page, c.usage) == (1, 0x80)) else { continue };
+                std::thread::spawn(move || loop {
+                    let mut r = vec![0u8; c.input];
+                    if hid::transfer(&file, &mut r, false, Instant::now() + Duration::from_secs(1)).is_ok() && r[1..].iter().any(|b| *b != 0) {
+                        println!("{:6.2}s media page {:02X}: {:02X?}", start.elapsed().as_secs_f32(), c.page, r);
+                    }
+                });
+            }
+        }
+        let (file, size) = open_keys(&id).unwrap();
+        let mut before = vec![0u8; size];
+        while start.elapsed().as_secs() < seconds {
+            let mut r = vec![0u8; size];
+            if hid::transfer(&file, &mut r, false, Instant::now() + Duration::from_millis(500)).is_err() { continue; }
+            if r[FN.0] & FN.1 == 0 { before.fill(0); continue; }
+            for (b, v) in r.iter().enumerate().skip(1) {
+                for j in (0..8).filter(|j| v >> j & 1 == 1 && before[b] >> j & 1 == 0 && (b, 1u8 << j) != FN) {
+                    println!("{:6.2}s Fn + byte {b} mask {:#04x}", start.elapsed().as_secs_f32(), 1u8 << j);
+                }
+            }
+            before = r;
+        }
     }
 
     /// What Aero would do: prints only the profile asked for with Fn and a letter. Nothing is sent to the keyboard.
@@ -475,7 +530,7 @@ mod tests {
     fn live_fn_letters() {
         let seconds = std::env::var("AERO_SECONDI").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
         let start = Instant::now();
-        listen_for_profiles(|| start.elapsed().as_secs() < seconds, |p| println!("profile {p}"));
+        listen_for_shortcuts(|| start.elapsed().as_secs() < seconds, |p| println!("{p:?}"));
     }
 
     /// Where the six profile letters sit in the key map, learned while someone types normally. It prints each position once and
