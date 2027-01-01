@@ -71,7 +71,7 @@ Windows 10 and 11, 64 bit. This is a beta, tested mostly on Windows 11 with a PR
 - Macros and button actions need Aero running, also from the tray.
 - With Aero closed, the keyboard goes back to its own version of the effect.
 - For the effects that react to typing, and for macros, Aero asks Windows which keys and buttons are down. Key presses for the effects stay in memory for a few seconds and are never saved or sent. For the Fn shortcuts (a letter for the profile, the arrows for brightness and effect) Aero listens to the channel where the Falchion Ace reports its keys: it looks only at Fn and those ten keys, and keeps nothing.
-- Remapping keyboard keys, the touch bar and firmware updates still need Armoury Crate.
+- Remapping keyboard keys and firmware updates still need Armoury Crate.
 - The only thing Aero uses the Internet for is checking this page for updates. No account, no telemetry.
 
 ## Pictures of mice and keyboards

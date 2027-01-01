@@ -689,7 +689,8 @@
  "continua": "Continuă",
  "nuovaVersione": "Versiune nouă disponibilă: {n}",
  "riprendiArmoury": "Readu lumina din Armoury Crate",
- "nvFrecce": "Fn și săgețile|Sus și jos schimbă luminozitatea, stânga și dreapta efectul. Și cu fereastra închisă",
- "nvLampi": "Schimbare curată a profilului|Când treci de la un profil la altul, tastatura nu mai arată o clipă lumina veche",
- "nvArmoury": "Lumina din Armoury Crate|Din meniul Profil, sus în pagina tastaturii, readuci ce avea profilul acolo"
+ "barraFn": "Bara tactilă doar cu Fn",
+ "barraFnNota": "Oprit, bara schimbă singură volumul",
+ "nvBarra": "Bara tactilă funcționează|Glisezi și schimbi volumul, în orice profil. Dacă vrei să răspundă doar cu Fn apăsat, ai un comutator în pagina tastaturii, la Joc",
+ "nvNomi": "Numele profilurilor tale|Profilurile tastaturii se numesc ca în Armoury Crate, iar atingerea barei face ce ai ales acolo"
 }

@@ -689,7 +689,8 @@
  "continua": "Weiter",
  "nuovaVersione": "Neue Version verfügbar: {n}",
  "riprendiArmoury": "Licht aus Armoury Crate zurückholen",
- "nvFrecce": "Fn und die Pfeile|Hoch und runter ändern die Helligkeit, links und rechts den Effekt. Auch bei geschlossenem Fenster",
- "nvLampi": "Sauberer Profilwechsel|Beim Wechsel zeigt die Tastatur nicht mehr kurz das alte Licht",
- "nvArmoury": "Das Licht aus Armoury Crate|Im Menü Profil, oben auf der Tastaturseite, holst du zurück, was das Profil dort hatte"
+ "barraFn": "Touchleiste nur mit Fn",
+ "barraFnNota": "Ausgeschaltet regelt die Leiste die Lautstärke allein",
+ "nvBarra": "Die Touchleiste funktioniert|Wischen ändert die Lautstärke, in jedem Profil. Soll sie nur mit gedrückter Fn-Taste reagieren, gibt es einen Schalter auf der Tastaturseite unter Spiel",
+ "nvNomi": "Die Namen deiner Profile|Die Tastaturprofile heißen wie in Armoury Crate, und das Antippen der Leiste tut, was du dort gewählt hattest"
 }

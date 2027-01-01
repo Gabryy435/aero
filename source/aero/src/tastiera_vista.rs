@@ -243,8 +243,9 @@ impl App {
         let lu = self.luce_k();
         let Some(ora) = self.profilo_ora() else { return x - 10. };
         let nome = nome_profilo(ora);
-        // Larga quanto il nome più lungo: cambiando profilo non si muove nulla.
-        let largo = (1..=6).map(|n| ui.t.largo(&nome_profilo(n), Stile::Testo)).fold(0., f32::max) + 58.;
+        // Larga quanto il nome più lungo: cambiando profilo non si muove nulla. Un nome lungo si accorcia, non fa sparire il comando.
+        let intera = (1..=6).map(|n| ui.t.largo(&nome_profilo(n), Stile::Testo)).fold(0., f32::max).min(200.) + 58.;
+        let largo = intera.min((fino - x).max(138.));
         if x + largo > fino {
             return x - 10.;
         }
@@ -667,6 +668,15 @@ impl App {
         }
     }
 
+    /// Porta nelle preferenze i nomi dei profili e i tocchi della barra che c'erano in Armoury Crate. Una volta sola.
+    pub fn leggi_armoury(&mut self, (nomi, tocchi): (std::collections::BTreeMap<u8, String>, std::collections::BTreeMap<u8, [u8; 3]>)) {
+        self.cambia_pref(|p| (p.profile_names, p.touch_bar_taps, p.armoury_read) = (nomi, tocchi, true));
+    }
+    /// Che cosa fa la barra in ogni profilo, secondo le preferenze.
+    pub fn barra_touch(p: &crate::preferenze::Preferenze) -> [crate::falchion::Bar; 6] {
+        std::array::from_fn(|i| crate::falchion::bar(p.touch_bar_fn, p.touch_bar_taps.get(&(i as u8 + 1)).copied()))
+    }
+
     /// Tasti da bloccare mentre si gioca, profili e memoria della tastiera.
     fn pagina_tasti(&mut self, ui: &mut Ui, r: Rett, lu: &Value, pronta: bool) {
         let tema = ui.tema;
@@ -675,16 +685,17 @@ impl App {
         let q = ui.pannello(rett(r.x, r.y, meta, r.a), t("blocchi"));
         let p = self.pref.clone();
         type Voce = (&'static str, bool, fn(&mut crate::preferenze::Preferenze));
-        let righe: [Voce; 4] = [
+        let righe: [Voce; 5] = [
             ("bloccaWin", p.block_win, |p| p.block_win ^= true),
             ("bloccaAltTab", p.block_alt_tab, |p| p.block_alt_tab ^= true),
             ("bloccaAltF4", p.block_alt_f4, |p| p.block_alt_f4 ^= true),
             ("bloccaMaiuscTab", p.block_shift_tab, |p| p.block_shift_tab ^= true),
+            ("barraFn", p.touch_bar_fn == Some(true), |p| p.touch_bar_fn = Some(p.touch_bar_fn != Some(true))),
         ];
         let cima = if basso { q.y - 10. } else { q.y };
         let fondo = r.basso() - if basso { 8. } else { 42. };
-        let passo = ((fondo - cima) / 4.).min(52.);
-        let mut senza_f4 = false;
+        let passo = ((fondo - cima) / 5.).min(52.);
+        let (mut senza_f4, mut sulla_barra) = (false, false);
         for (i, (nome, su, f)) in righe.into_iter().enumerate() {
             let z = rett(q.x, cima + i as f32 * passo, q.l, passo);
             if i > 0 {
@@ -696,11 +707,11 @@ impl App {
             // Fermandosi su una riga, o arrivandoci con Tab, si vede dove sono quei tasti.
             let qui = z.contiene(ui.s.mouse.0, ui.s.mouse.1) && self.menu.is_none() && self.pannello.is_none();
             if qui || (ui.s.fuoco == Some(id(nome)) && ui.s.fuoco_visibile) {
-                (self.da_indicare, senza_f4) = (tasti_di(nome), i == 2);
+                (self.da_indicare, senza_f4, sulla_barra) = (tasti_di(nome), i == 2, i == 4);
             }
         }
         if !basso {
-            ui.testo(q.x, r.basso() - 34., t(if senza_f4 { "f4Nota" } else { "blocchiNota" }), Stile::Secondario, tema.secondario, Allinea::Inizio);
+            ui.testo(q.x, r.basso() - 34., t(if sulla_barra { "barraFnNota" } else if senza_f4 { "f4Nota" } else { "blocchiNota" }), Stile::Secondario, tema.secondario, Allinea::Inizio);
         }
 
         let q = ui.pannello(rett(r.x + meta + 16., r.y, meta, r.a), t("memoriaTastiera"));
@@ -1152,8 +1163,15 @@ fn tasti_di(blocco: &str) -> Vec<usize> {
     }.into_iter().flatten().collect()
 }
 
-/// Come si chiama un profilo della tastiera: il sesto, Fn e 6, è quello di fabbrica.
+thread_local! {
+    /// Come si chiamano i profili per chi li usa, se hanno un nome. Li scrive e li legge solo la finestra.
+    pub static NOMI_PROFILI: std::cell::RefCell<std::collections::BTreeMap<u8, String>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+/// Come si chiama un profilo della tastiera: il sesto è quello di fabbrica.
 pub fn nome_profilo(n: u8) -> String {
+    if let Some(nome) = NOMI_PROFILI.with_borrow(|v| v.get(&n).cloned()) {
+        return nome;
+    }
     if n == 6 { t("profiloBase").into() } else { format!("{} {n}", t("profilo")) }
 }
 

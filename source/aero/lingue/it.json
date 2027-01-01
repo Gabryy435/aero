@@ -689,7 +689,8 @@
  "continua": "Continua",
  "nuovaVersione": "Nuova versione disponibile: {n}",
  "riprendiArmoury": "Riprendi la luce di Armoury Crate",
- "nvFrecce": "Fn e le frecce|Su e giù cambiano la luminosità, destra e sinistra l’effetto. Anche a finestra chiusa",
- "nvLampi": "Cambio di profilo pulito|Passando da un profilo all’altro la tastiera non mostra più per un attimo la luce vecchia",
- "nvArmoury": "Le luci di Armoury Crate|Dal menu Profilo, in alto nella pagina della tastiera, riprendi quella che il profilo aveva lì"
+ "barraFn": "Barra touch solo con Fn",
+ "barraFnNota": "Spenta, la barra cambia il volume da sola",
+ "nvBarra": "La barra touch funziona|Scorrendo cambi il volume, in ogni profilo. Se preferisci che risponda solo tenendo premuto Fn c’è un interruttore nella pagina della tastiera, in Gioco",
+ "nvNomi": "I nomi dei tuoi profili|I profili della tastiera si chiamano come in Armoury Crate, e i tocchi della barra fanno quello che avevi scelto lì"
 }

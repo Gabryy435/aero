@@ -228,6 +228,10 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
             chiude: false, vassoio: false, segue: false, mosso: false, rotella: None, foglio_da: 0., a_zone: false, zone: Default::default(), in_ritmo: false, testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
         };
         if !f.isolata {
+            f.applica_tastiera();
+            if !f.app.pref.armoury_read {
+                f.app.leggi_armoury(crate::migra::tastiera_di_armoury());
+            }
             crate::blocchi::applica(&f.app.pref);
             // Un aggiornamento che non si è potuto mettere: lo si dice alla prima occasione, una volta sola.
             let errore = f.dati.join("aggiornamento-errore.txt");
@@ -937,8 +941,16 @@ impl Finestra {
             self.app.avvisa(ora, errore("blocchi"), true);
         }
         self.app.pref = p;
+        self.applica_tastiera();
         self.aggiorna_sistema();
         self.aggiorna_vassoio(false);
+    }
+    /// Barra touch e nomi dei profili: li usano il filo della tastiera e ogni scritta che nomina un profilo.
+    fn applica_tastiera(&self) {
+        if !self.isolata {
+            *crate::luci::BARRA.lock().unwrap() = App::barra_touch(&self.app.pref);
+            crate::tastiera_vista::NOMI_PROFILI.set(self.app.pref.profile_names.clone());
+        }
     }
 
     fn icona_vassoio(&self) -> NOTIFYICONDATAW {

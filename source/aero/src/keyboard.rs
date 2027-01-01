@@ -37,6 +37,10 @@ pub trait Usb {
     fn profile(&self, _id: &str, _profile: u8) -> Result<Reading, String> {
         Err("invalidValues".into())
     }
+    /// The jobs of the touch bar in the profile in use. Volatile.
+    fn touch_bar(&self, _id: &str, _jobs: falchion::Bar) -> Result<(), String> {
+        Err("unsupported".into())
+    }
 }
 
 /// System-wide path through the ASUS SDK.
@@ -82,6 +86,9 @@ impl Usb for FalchionUsb {
     }
     fn profile(&self, id: &str, profile: u8) -> Result<Reading, String> {
         falchion::set_profile(id, profile)
+    }
+    fn touch_bar(&self, id: &str, jobs: falchion::Bar) -> Result<(), String> {
+        falchion::assign_touch_bar(id, jobs)
     }
 }
 
@@ -476,6 +483,9 @@ pub struct Controller {
     /// The lighting of a profile just chosen while Aero was painting: the next painted frame shows it, and only if none comes
     /// it is written to the keyboard. Writing it anyway would make the keys flash twice at every change.
     owed: Option<(String, Frame)>,
+    /// What the touch bar was last told: connection, profile, jobs, and how many times it did not answer. Each profile has its
+    /// own, and the keyboard forgets when it is unplugged.
+    bar: Option<(u64, u8, falchion::Bar, u8)>,
     /// The colors the keys already show, and when all of them were last sent: only what changed travels.
     shown: (Vec<[u8; 4]>, std::time::Instant),
     /// Where the note about painting lives, known from the first scan.
@@ -501,6 +511,7 @@ impl Controller {
             interrupt,
             streaming: None,
             owed: None,
+            bar: None,
             note: None,
             shown: (vec![], std::time::Instant::now()),
             dark: Vec::new(),
@@ -617,6 +628,30 @@ impl Controller {
             device.following = sent;
         }
         sent
+    }
+
+    /// Keeps the touch bar doing what was chosen, `jobs` by profile. Called now and then: it speaks to the keyboard only when the
+    /// connection, the profile or the choice changed.
+    pub fn keep_touch_bar(&mut self, jobs: &[falchion::Bar; 6]) {
+        if self.read_only || !self.present() {
+            return;
+        }
+        let Some((k, p)) = self.device.as_ref().and_then(|k| Some((k, k.seen?))) else { return };
+        let wanted = jobs[usize::from(p.clamp(1, 6)) - 1];
+        let now = (self.generation, p, wanted);
+        let failed = match self.bar {
+            Some((g, q, j, failed)) if (g, q, j) == now => failed,
+            _ => 255,
+        };
+        // Done, or tried three times in vain: another keyboard of this family may not have the bar.
+        if failed == 0 || failed == 3 || wanted == [0; 5] {
+            return;
+        }
+        let failures = match self.usb.touch_bar(&k.instance, wanted) {
+            Ok(()) => 0,
+            Err(_) => failed.wrapping_add(1).max(1),
+        };
+        self.bar = Some((now.0, now.1, now.2, failures));
     }
 
     /// Fn and a letter on the keyboard change its profile, and it does not tell anyone: Aero asks now and then. The lighting
@@ -1066,6 +1101,11 @@ mod tests {
         fn active(&self) -> Option<u8> {
             self.world().profile
         }
+        fn touch_bar(&self, _: &str, jobs: falchion::Bar) -> Result<(), String> {
+            let mut world = self.world();
+            world.log.push(format!("bar {jobs:02X?}"));
+            world.usb_error.map_or(Ok(()), |e| Err(e.into()))
+        }
         fn profile(&self, _: &str, profile: u8) -> Result<Reading, String> {
             let mut world = self.world();
             (world.profile, world.effect) = (Some(profile), Some("static"));
@@ -1389,6 +1429,42 @@ mod tests {
         assert_eq!(light["reportedEffect"], "quicksand");
         assert_eq!(desk.log(), ["aura #A879FF", "release"]);
         desk.set("hid", "static").unwrap();
+    }
+
+    /// The bar is told once per profile and per choice, and again after the cable was pulled out.
+    #[test]
+    fn the_touch_bar_follows_the_profile_and_the_choice() {
+        let mut desk = Desk::new("touch-bar");
+        desk.bench.world().profile = Some(1);
+        desk.set("hid", "static").unwrap();
+        let bars = |desk: &Desk| desk.log().into_iter().filter(|l| l.starts_with("bar")).count();
+        let (a, b) = ([1, 2, 3, 4, 5], [6, 7, 8, 9, 10]);
+        let mut jobs = [a; 6];
+        jobs[1] = b;
+        let keep = |desk: &mut Desk, jobs: &[falchion::Bar; 6]| for _ in 0..5 { desk.controller.as_mut().unwrap().keep_touch_bar(jobs) };
+        keep(&mut desk, &jobs);
+        assert_eq!((bars(&desk), desk.log().last().unwrap().as_str()), (1, "bar [01, 02, 03, 04, 05]"));
+        desk.bench.world().profile = Some(2);
+        desk.controller.as_mut().unwrap().follow_keyboard();
+        keep(&mut desk, &jobs);
+        assert_eq!((bars(&desk), desk.log().last().unwrap().as_str()), (2, "bar [06, 07, 08, 09, 0A]"));
+        jobs[1] = a;
+        keep(&mut desk, &jobs);
+        assert_eq!(bars(&desk), 3, "another choice");
+        // Out and back in: the keyboard has forgotten.
+        let ids = std::mem::take(&mut desk.bench.world().ids);
+        desk.send("scan", json!({})).unwrap();
+        keep(&mut desk, &jobs);
+        desk.bench.world().ids = ids;
+        desk.send("scan", json!({})).unwrap();
+        keep(&mut desk, &jobs);
+        assert_eq!(bars(&desk), 4);
+        // Nothing chosen: nothing is said. A bar that never answers is not asked forever.
+        keep(&mut desk, &[[0; 5]; 6]);
+        assert_eq!(bars(&desk), 4);
+        desk.bench.world().usb_error = Some("noAck");
+        for _ in 0..4 { keep(&mut desk, &[b; 6]) }
+        assert_eq!(bars(&desk), 7);
     }
 
     /// Changing profile while Aero paints: the old lighting is not written back and the new one is not written before being

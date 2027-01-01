@@ -1297,6 +1297,32 @@ mod prove {
         esegui(Path::new("target/solo"), Some(&quali));
     }
 
+    /// Il profilo si cambia dall'alto anche coi nomi lunghi portati da Armoury Crate: si accorciano, non fanno sparire il comando.
+    #[test]
+    fn i_nomi_dei_profili_stanno_in_alto() {
+        let nomi = [(1, "ICE CRYSTAL WHITE"), (3, "NIGHT PURPLE"), (4, "W".repeat(24).as_str()), (6, "neon e viola")].map(|(n, s)| (n, s.to_string()));
+        for (l, a) in [(880f32, 600f32), (1080., 720.), (1920., 1040.)] {
+            let z = crate::finestra::zoom(l, a);
+            let mut b = Banco::nuovo(l / z, a / z, 1.);
+            b.t.dimensiona(l as u32, a as u32, z).unwrap();
+            b.app.luci.tastiera = Some(super::tastiera_di_prova());
+            (b.app.sezione, b.app.scheda_t) = (Sezione::Tastiera, 1);
+            let c_e = |b: &Banco| b.s.nodi.iter().any(|n| n.id == id("isola profilo"));
+            b.posa();
+            let prima = c_e(&b);
+            crate::tastiera_vista::NOMI_PROFILI.set(nomi.clone().into());
+            b.posa();
+            let dopo = c_e(&b);
+            if std::env::var("AERO_SOLO").is_ok() {
+                b.t.salva_png(Path::new(&format!("target/solo/nomi-{l}.png"))).unwrap();
+            }
+            let difetti = controlla(&b.s, &b.t);
+            crate::tastiera_vista::NOMI_PROFILI.set(Default::default());
+            assert!(!prima || dopo, "a {l} il menu dei profili è sparito");
+            println!("{l}: {prima} {dopo} {difetti:?}");
+        }
+    }
+
     /// Fn e le frecce: quarti di luminosità, giro degli effetti, e mai durante una presa di Aura.
     #[test]
     fn fn_e_le_frecce_cambiano_luce_ed_effetto() {

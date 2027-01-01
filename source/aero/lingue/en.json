@@ -689,7 +689,8 @@
  "continua": "Continue",
  "nuovaVersione": "New version available: {n}",
  "riprendiArmoury": "Bring back the Armoury Crate light",
- "nvFrecce": "Fn and the arrows|Up and down change the brightness, left and right the effect. With the window closed too",
- "nvLampi": "Clean profile change|Going from one profile to another, the keyboard no longer shows the old lighting for a moment",
- "nvArmoury": "The Armoury Crate lighting|From the Profile menu, at the top of the keyboard page, bring back what the profile had there"
+ "barraFn": "Touch bar only with Fn",
+ "barraFnNota": "When off, the bar changes the volume by itself",
+ "nvBarra": "The touch bar works|Slide to change the volume, in every profile. If you prefer it to answer only while you hold Fn, there is a switch on the keyboard page, under Gaming",
+ "nvNomi": "The names of your profiles|Keyboard profiles are called as in Armoury Crate, and touching the bar does what you had chosen there"
 }

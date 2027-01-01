@@ -2,6 +2,17 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.7.0-beta
+
+**New**
+
+- The touch bar of the Falchion Ace changes the volume in every profile, without Armoury Crate. A switch on the keyboard page, under Gaming, makes it answer only while you hold Fn
+- What you had in Armoury Crate comes along once: the names of the six keyboard profiles, and the media functions given to the touches of the bar
+
+**Good to know**
+
+- Aero tells the bar what to do each time the keyboard is connected or the profile changes, and saves nothing in the keyboard. With Aero closed the bar keeps its job until the keyboard is unplugged
+
 ## 1.6.0-beta
 
 **New**

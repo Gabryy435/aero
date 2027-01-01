@@ -70,6 +70,57 @@ pub fn luce_armoury(profilo: u8) -> Option<Frame> {
     quadro_armoury(&testo)
 }
 
+/// Un file dove Armoury Crate tiene le sue scelte per questa tastiera: dentro l'XML c'è un JSON scritto in base 64.
+fn scelte_armoury(nome: &str) -> Option<Value> {
+    let x = std::fs::read_to_string(cartella("ProgramData", "ASUS/Framework/keyboard/ROG M602")?.join(nome)).ok()?;
+    scelte_da(&x)
+}
+fn scelte_da(x: &str) -> Option<Value> {
+    let mut bit = (0u32, 0u32);
+    let mut b = vec![];
+    for c in valori(x, "file_data").first()?.bytes() {
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, b'=' | b'\n' | b'\r' | b' ' => continue, _ => return None };
+        bit = (bit.0 << 6 | u32::from(v), bit.1 + 6);
+        if bit.1 >= 8 {
+            bit.1 -= 8;
+            b.push((bit.0 >> bit.1) as u8);
+            bit.0 &= (1 << bit.1) - 1;
+        }
+    }
+    // Il JSON è scritto come in un indirizzo: %22 per le virgolette, e così via.
+    let (mut o, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        let esa = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        o.push(esa.unwrap_or(b[i]));
+        i += if esa.is_some() { 3 } else { 1 };
+    }
+    serde_json::from_slice(&o).ok()
+}
+/// Come si chiamano lì i sei profili della tastiera.
+fn nomi_da(v: &Value) -> std::collections::BTreeMap<u8, String> {
+    v["profileList"].as_array().into_iter().flatten().filter_map(|p| {
+        let n = p["id"].as_str()?.parse::<u8>().ok().filter(|n| (1..=6).contains(n))?;
+        let nome: String = p["name"].as_str()?.trim().chars().filter(|c| !c.is_control()).take(24).collect();
+        (!nome.is_empty()).then_some((n, nome))
+    }).collect()
+}
+/// I tre tocchi della barra, se lì erano comandi multimediali: ogni comando è un numero di riga e colonna, e la colonna è la 19.
+fn tocchi_da(v: &Value) -> Option<[u8; 3]> {
+    let t = &v["touchBar"]["touchBarKeyList"];
+    let uno = |i: u8| {
+        let k = &t[format!("keyfunction_22_{i}")];
+        let n = k["keydata_1"].as_str().filter(|_| k["selectedmode"] == "5")?.parse::<u16>().ok()?;
+        crate::falchion::MEDIA.get(usize::from(n >> 8)).copied().filter(|_| n & 0xff == 19)
+    };
+    let v = [uno(2), uno(3), uno(4)];
+    v.iter().any(Option::is_some).then(|| v.map(|x| x.unwrap_or(0)))
+}
+/// Nomi dei profili e tocchi della barra, tutti insieme.
+pub fn tastiera_di_armoury() -> (std::collections::BTreeMap<u8, String>, std::collections::BTreeMap<u8, [u8; 3]>) {
+    let nomi = scelte_armoury("config.xml").map(|v| nomi_da(&v)).unwrap_or_default();
+    (nomi, (1..=6).filter_map(|n| Some((n, tocchi_da(&scelte_armoury(&format!("fp_{n}_config.xml"))?)?))).collect())
+}
+
 /// Tutti i valori di un tipo, nell'ordine in cui compaiono: `<nome>valore</nome>`.
 fn valori<'a>(x: &'a str, nome: &str) -> Vec<&'a str> {
     let (apre, chiude) = (format!("<{nome}>"), format!("</{nome}>"));
@@ -552,6 +603,25 @@ mod prove {
         assert!(dato_ghub(b"non un database").is_none() && dato_ghub(&db[..6000]).is_none());
     }
 
+    #[test]
+    fn nomi_e_barra_di_armoury_si_leggono() {
+        let chiudi = |j: &str| format!("<root><file_data>{}</file_data></root>", crate::sistema::base64(j.replace('"', "%22").replace(' ', "%20").as_bytes()));
+        let v = scelte_da(&chiudi(r#"{"profileList":[{"id":"6","name":"blu e viola"},{"id":"1","name":" GHIACCIO "},{"id":"9","name":"no"},{"id":"2","name":""}]}"#)).unwrap();
+        assert_eq!(nomi_da(&v), [(1, "GHIACCIO".to_string()), (6, "blu e viola".to_string())].into());
+        let tocco = |m: &str, d: &str| format!(r#"{{"selectedmode":"{m}","keydata_1":"{d}"}}"#);
+        let v = scelte_da(&chiudi(&format!(r#"{{"touchBar":{{"touchBarKeyList":{{"keyfunction_22_2":{},"keyfunction_22_3":{},"keyfunction_22_4":{}}}}}}}"#, tocco("5", "787"), tocco("5", "19"), tocco("5", "531")))).unwrap();
+        assert_eq!(tocchi_da(&v), Some([0xb4, 0xb7, 0xb5]), "indietro, play, avanti");
+        // Ciò che non è multimediale non si indovina, e un file rovinato non fa cadere niente.
+        let v = scelte_da(&chiudi(&format!(r#"{{"touchBar":{{"touchBarKeyList":{{"keyfunction_22_2":{},"keyfunction_22_3":{}}}}}}}"#, tocco("1", "787"), tocco("5", "9000")))).unwrap();
+        assert_eq!(tocchi_da(&v), None);
+        assert!(scelte_da("<root></root>").is_none() && scelte_da("<file_data>???</file_data>").is_none() && scelte_da("<file_data>AAAA</file_data>").is_none());
+    }
+    /// Su questo PC, in sola lettura.
+    #[test]
+    #[ignore]
+    fn tastiera_dal_vivo() {
+        println!("{:02X?}", tastiera_di_armoury());
+    }
     #[test]
     fn la_luce_di_armoury_diventa_il_comando_di_aero() {
         let x = "<root><lighting><effect_id>1</effect_id><brightness>3</brightness><speed>0</speed><direction>-1</direction><random>-1</random>\

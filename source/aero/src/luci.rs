@@ -15,6 +15,8 @@ pub fn orologio() -> f64 {
 }
 /// Sessanta immagini al secondo, o quante la tastiera riesce a confermare: i movimenti devono scorrere, non scattare.
 const PASSO: Duration = Duration::from_millis(16);
+/// Che cosa deve fare la barra touch in ognuno dei sei profili: lo scrive la finestra quando cambiano le preferenze.
+pub static BARRA: Mutex<[crate::falchion::Bar; 6]> = Mutex::new([[0; 5]; 6]);
 const PASSO_PROFILO: Duration = Duration::from_millis(400);
 const PASSO_AURA: Duration = Duration::from_millis(66);
 /// Mentre si aspetta un tasto da accendere si guarda più spesso: il ritardo fra dito e luce non deve sentirsi.
@@ -158,6 +160,8 @@ impl Luci {
                             prossima = Instant::now();
                             avvisa();
                         }
+                        let barra = *BARRA.lock().unwrap();
+                        k.keep_touch_bar(&barra);
                         chiedi = Instant::now() + PASSO_PROFILO;
                     }
                     // Aura non ha effetti suoi da far girare: finché la comanda Aero, li calcola Aero.

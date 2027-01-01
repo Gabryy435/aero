@@ -689,7 +689,8 @@
  "continua": "Continuer",
  "nuovaVersione": "Nouvelle version disponible : {n}",
  "riprendiArmoury": "Reprendre la lumière d’Armoury Crate",
- "nvFrecce": "Fn et les flèches|Haut et bas changent la luminosité, gauche et droite l’effet. Même fenêtre fermée",
- "nvLampi": "Changement de profil net|En passant d’un profil à l’autre, le clavier ne montre plus un instant l’ancien éclairage",
- "nvArmoury": "L’éclairage d’Armoury Crate|Dans le menu Profil, en haut de la page du clavier, reprenez celui que le profil avait là-bas"
+ "barraFn": "Barre tactile seulement avec Fn",
+ "barraFnNota": "Désactivé, la barre règle le volume toute seule",
+ "nvBarra": "La barre tactile fonctionne|Glissez pour changer le volume, dans chaque profil. Pour qu’elle réponde seulement avec Fn, un interrupteur se trouve sur la page du clavier, dans Jeu",
+ "nvNomi": "Les noms de vos profils|Les profils du clavier portent le même nom que dans Armoury Crate, et toucher la barre fait ce que vous aviez choisi là-bas"
 }

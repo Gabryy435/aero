@@ -102,6 +102,16 @@ pub struct Preferenze {
     /// Mouse e tastiera realistici invece dei disegni di Aero.
     #[serde(default)]
     pub real_images: bool,
+    /// La barra touch della tastiera risponde solo tenendo premuto Fn. Nulla: non si è ancora scelto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch_bar_fn: Option<bool>,
+    /// I tre tocchi della barra in ogni profilo, e come si chiamano i profili: portati da Armoury Crate una volta sola.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub touch_bar_taps: std::collections::BTreeMap<u8, [u8; 3]>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub profile_names: std::collections::BTreeMap<u8, String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub armoury_read: bool,
     /// Di quale versione si sono già viste le novità.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub seen_version: String,

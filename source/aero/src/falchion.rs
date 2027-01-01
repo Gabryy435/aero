@@ -16,6 +16,10 @@ const VERSION: [u8; 3] = [0, 0x12, 0x00];
 const LIGHTING: [u8; 3] = [0, 0x51, 0x2c];
 const PROFILE: [u8; 3] = [0, 0x51, 0x00];
 const SAVE: [u8; 3] = [0, 0x50, 0x55];
+/// Gives a key another job: source code, then target code, low byte first. Same command as in G-Helper.
+const REMAP: [u8; 3] = [0, 0x51, 0x20];
+/// The five points of the touch bar, in the keyboard's own key codes.
+const TOUCH_BAR: [u8; 5] = [0xc1, 0xc2, 0xc3, 0xc4, 0xc5];
 /// In the order of the controller's own mode numbers.
 pub const EFFECTS: [&str; 10] = ["static", "breathing", "cycle", "reactive", "wave", "ripple", "starryNight", "quicksand", "current", "rainDrop"];
 /// Armoury Crate's default rainbow, evenly spaced. The keyboard gets it as seven stops from 14 to
@@ -416,6 +420,39 @@ pub fn save(id: &str) -> Result<(), String> {
     send(id, request).map(|_| ())
 }
 
+/// The jobs of the touch bar: two for sliding up and down, three for touching the top, the middle and the bottom.
+pub type Bar = [u8; 5];
+const VOLUME: [u8; 2] = [0xbb, 0xbc];
+/// Previous track, play and pause, next track.
+const TRACKS: [u8; 3] = [0xb4, 0xb7, 0xb5];
+/// The media jobs, in the order Armoury Crate numbers them.
+pub const MEDIA: [u8; 7] = [0xb7, 0xb6, 0xb5, 0xb4, 0xb8, 0xbc, 0xbb];
+
+/// What the bar should do. `only_fn`: nothing by itself, and the volume while Fn is held, which the keyboard does on its own.
+/// Nobody chose yet: sliding changes the volume, as from the factory, and the touches are left alone unless they are known.
+pub fn bar(only_fn: Option<bool>, touches: Option<[u8; 3]>) -> Bar {
+    if only_fn == Some(true) {
+        return TOUCH_BAR;
+    }
+    let [a, b, c] = touches.unwrap_or(if only_fn.is_some() { TRACKS } else { [0; 3] });
+    [VOLUME[0], VOLUME[1], a, b, c]
+}
+
+/// Gives the five points of the touch bar a job each, in the profile in use: `jobs` holds the keyboard's own key codes, zero
+/// leaves that point as it is.
+/// Nothing is saved in the keyboard.
+pub fn assign_touch_bar(id: &str, jobs: Bar) -> Result<(), String> {
+    let _guard = EXCHANGE.lock().map_err(|_| "error")?;
+    let (file, _) = verified_interface(id)?;
+    for (code, job) in TOUCH_BAR.into_iter().zip(jobs).filter(|(_, job)| *job != 0) {
+        let mut request = [0; REPORT_SIZE];
+        request[..3].copy_from_slice(&REMAP);
+        (request[3], request[5]) = (code, job);
+        exchange(&file, request)?;
+    }
+    Ok(())
+}
+
 /// Profiles are 1 to 6 for people; the sixth is number zero for the controller.
 /// The number sits in byte 5, as in G-Helper and SignalRGB.
 pub fn set_profile(id: &str, profile: u8) -> Result<Reading, String> {
@@ -476,6 +513,13 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_does_what_was_chosen() {
+        assert_eq!(bar(None, None), [0xbb, 0xbc, 0, 0, 0], "from the factory it is the volume, the rest is not touched");
+        assert_eq!(bar(Some(false), None), [0xbb, 0xbc, 0xb4, 0xb7, 0xb5]);
+        assert_eq!(bar(Some(false), Some([1, 2, 3])), [0xbb, 0xbc, 1, 2, 3]);
+        assert_eq!(bar(Some(true), Some([1, 2, 3])), TOUCH_BAR, "each point on itself does nothing without Fn");
+    }
+    #[test]
     fn fn_and_a_letter_ask_for_a_profile() {
         let keys = |down: &[(usize, u8)]| { let mut r = [0u8; 22]; r[0] = 3; down.iter().for_each(|(b, m)| r[*b] |= m); asked(&r) };
         for (i, l) in LETTERS.into_iter().enumerate() {
@@ -487,6 +531,70 @@ mod tests {
         assert_eq!((keys(&[FN, LETTERS[2], (14, 8)]), asked(&[3, 0x80])), (Some(Shortcut::Profile(3)), None));
         assert_eq!(ARROWS.map(|a| keys(&[FN, a])), [Shortcut::Brightness(1), Shortcut::Brightness(-1), Shortcut::Effect(-1), Shortcut::Effect(1)].map(Some));
         assert_eq!((keys(&[ARROWS[0]]), keys(&[FN, ARROWS[0], LETTERS[0]])), (None, None));
+    }
+
+    /// Gives the touch bar the jobs in AERO_BARRA (five hex codes) in profile 1 only, without saving, then prints for a while
+    /// what reaches the media channel. No key is listened to.
+    #[test]
+    #[ignore]
+    fn live_assign_touch_bar() {
+        let id = connected_ids().unwrap().remove(0);
+        let jobs: Vec<u8> = std::env::var("AERO_BARRA").unwrap().split(',').map(|c| u8::from_str_radix(c, 16).unwrap()).collect();
+        let seconds = std::env::var("AERO_SECONDI").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let start = Instant::now();
+        while probe(&id).is_err() || profile() != Some(1) {
+            assert!(start.elapsed().as_secs() < seconds, "profile {:?}", profile());
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        println!("{:?}", assign_touch_bar(&id, jobs.try_into().unwrap()));
+        for name in instances("HID", r"HID\VID_0B05&PID_1A64&MI_02").unwrap() {
+            for path in hid::interface_paths(&name).unwrap_or_default() {
+                let Ok(file) = hid::open(&path) else { continue };
+                let Some(c) = hid::caps(&file).filter(|c| c.page == 0x0c) else { continue };
+                while start.elapsed().as_secs() < seconds {
+                    let mut r = vec![0u8; c.input];
+                    if hid::transfer(&file, &mut r, false, Instant::now() + Duration::from_secs(1)).is_ok() && r[1..].iter().any(|b| *b != 0) {
+                        println!("{:6.2}s {:02X?}", start.elapsed().as_secs_f32(), r);
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the touch bar sends. Run it only while nothing is being typed: at the end it prints which positions of the key map lit
+    /// up, sorted, with no times and no order, and what arrived on the media and service channels.
+    #[test]
+    #[ignore]
+    fn live_touch_bar() {
+        let seconds = std::env::var("AERO_SECONDI").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let start = Instant::now();
+        let positions = std::sync::Arc::new(Mutex::new(std::collections::BTreeMap::<(usize, u8), usize>::new()));
+        for name in instances("HID", r"HID\VID_0B05&PID_1A64&MI_0").unwrap() {
+            for path in hid::interface_paths(&name).unwrap_or_default() {
+                let Ok(file) = hid::open(&path) else { continue };
+                let Some(c) = hid::caps(&file).filter(|c| c.input > 0) else { continue };
+                let positions = positions.clone();
+                std::thread::spawn(move || {
+                    let mut before = vec![0u8; c.input];
+                    loop {
+                        let mut r = vec![0u8; c.input];
+                        if hid::transfer(&file, &mut r, false, Instant::now() + Duration::from_secs(1)).is_err() { continue; }
+                        if c.page == 0xffc0 && r[0] == 3 {
+                            let mut p = positions.lock().unwrap();
+                            for (b, v) in r.iter().enumerate().skip(1) {
+                                for j in (0..8).filter(|j| v & !before[b] & (1 << j) != 0) { *p.entry((b, 1 << j)).or_default() += 1; }
+                            }
+                            before = r;
+                            continue;
+                        }
+                        let skip = match c.page { 0xff00 => matches!(r[..3], [0, 0xc0, _] | [0, 0x12, 0] | [0, 0x51, _]), 0x0c | 1 => r[1..].iter().all(|b| *b == 0), _ => false };
+                        if !skip { println!("page {:04X}: {:02X?}", c.page, &r[..r.len().min(16)]); }
+                    }
+                });
+            }
+        }
+        while start.elapsed().as_secs() < seconds { std::thread::sleep(Duration::from_millis(100)); }
+        for ((b, m), n) in positions.lock().unwrap().iter() { println!("byte {b} mask {m:#04x}: {n}"); }
     }
 
     /// Which keys go with Fn, and whether the keyboard answers by itself with a media key. Anything pressed without Fn is skipped
