@@ -170,6 +170,11 @@ pub struct Stato {
     pub anime: HashMap<Id, Anima>,
     pub molle: HashMap<Id, Molla>,
     pub in_moto: bool,
+    /// La zona in cui si muove qualcosa, quando chi si muove sa dire dove; se no `mosso_tutto`.
+    pub zona_mossa: Option<Rett>,
+    pub mosso_tutto: bool,
+    /// Quando rifare un'immagine anche se non si muove nulla.
+    pub sveglia: Option<f64>,
     pub ora: f64,
     pub riduci: bool,
     /// Si sta lavorando in un'altra finestra.
@@ -193,6 +198,46 @@ pub struct Stato {
     /// L'icona su cui si è fermi, da quando, e il nome da dire.
     pub sosta: Option<(Id, f64)>,
     pub suggerito: Option<(String, Rett, f64)>,
+}
+
+/// Quale parte della finestra va rifatta: si raccoglie fra un'immagine e l'altra.
+#[derive(Default, Clone, Copy)]
+pub struct Zone {
+    /// Su cosa era il puntatore all'immagine prima.
+    sopra: Option<Id>,
+    tutto: bool,
+    zona: Option<Rett>,
+}
+impl Zone {
+    /// Prima di trattare un evento: ciò che si muoveva già, e i comandi che il puntatore lascia e trova.
+    pub fn prima(&mut self, s: &Stato, e: &Evento) {
+        (self.tutto, self.zona) = (s.mosso_tutto || s.ridisegna || !matches!(e, Evento::Nessuno | Evento::Muovi), s.zona_mossa);
+        if *e != Evento::Muovi {
+            return;
+        }
+        // Chi si trascina può cambiare numeri lontani: solo di questi si sa che non succede.
+        self.tutto |= s.attivo.is_some_and(|k| s.nodo(k).is_none_or(|n| !matches!(n.ruolo, Ruolo::Scheda | Ruolo::Radio | Ruolo::Pulsante | Ruolo::Interruttore)));
+        for k in [std::mem::replace(&mut self.sopra, s.sopra), s.sopra].into_iter().flatten() {
+            match s.nodo(k) {
+                Some(n) => self.con(n.r),
+                None => self.tutto = true,
+            }
+        }
+    }
+    /// Dopo che l'evento è stato trattato: ciò che ha messo in moto.
+    pub fn dopo(&mut self, s: &Stato) {
+        self.tutto |= s.mosso_tutto || s.ridisegna;
+        if let Some(r) = s.zona_mossa {
+            self.con(r);
+        }
+    }
+    fn con(&mut self, r: Rett) {
+        self.zona = Some(self.zona.map_or(r, |z| z.con(r)));
+    }
+    /// La zona da rifare; nulla se serve la finestra intera.
+    pub fn quale(&self) -> Option<Rett> {
+        self.zona.filter(|_| !self.tutto).map(|z| z.stringi(-12.))
+    }
 }
 
 /// Una sola per volta: di mani ce n'è una.
@@ -270,6 +315,10 @@ impl Stato {
         self.fuoco_visibile = true;
     }
 
+    /// Qualcosa si muove e non si sa dire dove: la prossima immagine si rifà intera.
+    pub fn muove_tutto(&mut self) {
+        (self.in_moto, self.mosso_tutto) = (true, true);
+    }
     pub fn ferma_molla(&mut self, id: Id, x: f32) {
         self.molle.insert(id, Molla { x, v: 0., t: self.ora });
     }
@@ -308,6 +357,10 @@ pub struct Ui<'a> {
     pub arcobaleno: bool,
     /// Il tema scuro per i comandi di vetro scuro in una finestra chiara; nulla quando non serve.
     pub scuro: Option<Tema>,
+    /// Dove si vede ciò che anima chi sta disegnando adesso.
+    pub zona: Option<Rett>,
+    /// Qui passare su un comando cambia anche cose lontane da lui: si rifà tutto.
+    pub sparso: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -334,7 +387,7 @@ pub struct Extra {
 impl<'a> Ui<'a> {
     pub fn nuova(t: &'a mut Tela, s: &'a mut Stato, tema: Tema, evento: Evento) -> Self {
         s.nodi.clear();
-        s.in_moto = false;
+        (s.in_moto, s.mosso_tutto, s.zona_mossa, s.sveglia) = (false, false, None, None);
         s.appena = None;
         s.modale = false;
         s.puntatore = Puntatore::Freccia;
@@ -343,12 +396,12 @@ impl<'a> Ui<'a> {
             s.scia.retain(|p| ora - p.0 < 100. && ora >= p.0);
             s.scia.push((ora, x));
         }
-        Self { t, s, tema, evento, strato: 0, blocca: false, arcobaleno: false, scuro: None }
+        Self { t, s, tema, evento, strato: 0, blocca: false, arcobaleno: false, scuro: None, zona: None, sparso: false }
     }
 
     /// Per rifare un pezzo della finestra senza che sia successo niente: ciò che c'è di toccabile resta com'era.
     pub fn quieta(t: &'a mut Tela, s: &'a mut Stato, tema: Tema, scuro: Option<Tema>) -> Self {
-        Self { t, s, tema, evento: Evento::Nessuno, strato: 0, blocca: false, arcobaleno: false, scuro }
+        Self { t, s, tema, evento: Evento::Nessuno, strato: 0, blocca: false, arcobaleno: false, scuro, zona: None, sparso: false }
     }
 
     /// Chiude il fotogramma. Tab non usato da nessuno sposta il focus.
@@ -367,6 +420,29 @@ impl<'a> Ui<'a> {
         }
     }
 
+    /// Ciò che `f` anima si vede solo dentro `r`: mentre si muove si rifà quella zona e non tutta la finestra.
+    pub fn in_zona<R>(&mut self, r: Rett, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prima = self.zona.replace(r);
+        let q = f(self);
+        self.zona = prima;
+        q
+    }
+    /// `di`: la chiave di ciò che si muove. Se viene dall'ultimo comando dichiarato (la sua, con qualche bit cambiato) si vede lì.
+    fn si_muove_di(&mut self, di: Id) {
+        let prima = self.zona;
+        if prima.is_none() && !self.sparso {
+            self.zona = self.s.nodi.last().filter(|n| n.id ^ di < 256).map(|n| n.r.stringi(-16.));
+        }
+        self.si_muove();
+        self.zona = prima;
+    }
+    pub fn si_muove(&mut self) {
+        self.s.in_moto = true;
+        match self.zona {
+            Some(r) => self.s.zona_mossa = Some(self.s.zona_mossa.map_or(r, |q| q.con(r))),
+            None => self.s.mosso_tutto = true,
+        }
+    }
     /// Valore animato, interrompibile: riparte sempre da dove si trova.
     pub fn anima(&mut self, id: Id, verso: f32, ms: f32) -> f32 {
         let ora = self.s.ora;
@@ -377,7 +453,7 @@ impl<'a> Ui<'a> {
         }
         let v = valore(e);
         if e.durata > 0. && ((ora - e.inizio) as f32) < e.durata {
-            self.s.in_moto = true;
+            self.si_muove_di(id);
         }
         v
     }
@@ -407,7 +483,9 @@ impl<'a> Ui<'a> {
         if (meta - m.x).abs() < fine && m.v.abs() < fine * 25. {
             (m.x, m.v) = (meta, 0.);
         } else {
-            self.s.in_moto = true;
+            let q = (m.x, m.v);
+            self.si_muove_di(id);
+            return q;
         }
         (m.x, m.v)
     }
@@ -539,7 +617,7 @@ impl<'a> Ui<'a> {
         if passati >= 340. + 28. * dopo.len() as f32 {
             return self.testo(x, y, testo, s, c, Allinea::Inizio);
         }
-        self.s.in_moto = true;
+        self.s.muove_tutto();
         let l = self.t.largo(testo, s);
         self.nodo(id(testo) ^ self.s.nodi.len() as u64, rett(x, y, l, s.riga()), Ruolo::Testo, testo, Extra::default());
         let valore = |v: &[char]| v.iter().filter(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0);

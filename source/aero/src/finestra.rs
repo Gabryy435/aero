@@ -101,6 +101,11 @@ struct Finestra {
     rotella: Option<(f32, bool)>,
     /// Quando si è disegnata la pagina sul suo foglio.
     foglio_da: f64,
+    /// L'ultima immagine ha rifatto solo una zona: quando tutto si ferma se ne fa una intera, per sicurezza.
+    a_zone: bool,
+    zone: crate::ui::Zone,
+    /// Chi chiede l'immagine è il ritmo dello schermo, non un clic o una notizia: può bastare una zona.
+    in_ritmo: bool,
     /// "Dimensioni del testo" di Windows, da 1 a 2,25.
     testo: f32,
     surrogato: u16,
@@ -196,7 +201,7 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
         let nel_vassoio = nascosta && pref.minimize_tray;
         let mut f = Finestra {
             hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, isolata: a.separata || a.verticale || a.sola_lettura,
-            chiude: false, vassoio: false, segue: false, mosso: false, rotella: None, foglio_da: 0., testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
+            chiude: false, vassoio: false, segue: false, mosso: false, rotella: None, foglio_da: 0., a_zone: false, zone: Default::default(), in_ritmo: false, testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
         };
         if !f.isolata {
             crate::blocchi::applica(&f.app.pref);
@@ -333,12 +338,14 @@ fn ciclo() -> i32 {
             }
         }
         if moto || !con(|f| f.leggero()).unwrap_or(true) {
+            con(|f| f.in_ritmo = true);
             con(|f| match (f.rotella.take(), f.mosso) {
                 (Some((d, m)), _) => f.evento(Evento::Rotella(d, m)),
                 (None, true) => { f.mosso = false; f.evento(Evento::Muovi) }
                 _ if f.scorre_lo_sfondo() => {}
                 _ => f.fotogramma(Evento::Nessuno),
             });
+            con(|f| f.in_ritmo = false);
             esegui_effetti();
         }
     }
@@ -513,9 +520,17 @@ impl Finestra {
         if std::mem::take(&mut self.mosso) && e != Evento::Muovi {
             self.passata(tema, Evento::Muovi, true);
         }
+        // Com'era nell'ultima immagine vera: in quella muta non si sa.
+        let ferma = !self.muove && !self.app.anima_pagina;
+        let mut zone = self.zone;
+        zone.prima(&self.s, &e);
         if e != Evento::Nessuno {
             self.passata(tema, e, true);
+            zone.dopo(&self.s);
         }
+        let zona = zone.quale().filter(|_| self.in_ritmo && ferma);
+        self.zone = zone;
+        self.a_zone = self.tela.as_mut().is_some_and(|t| t.limita(zona));
         self.s.ridisegna = false;
         if !self.passata(tema, Evento::Nessuno, false) {
             // Scheda grafica persa: si ricrea tutto e si ridisegna.
@@ -523,8 +538,8 @@ impl Finestra {
             self.crea_tela();
             self.passata(tema, Evento::Nessuno, false);
         }
-        if self.s.ridisegna {
-            self.s.in_moto = true;
+        if self.s.ridisegna || self.a_zone && !self.s.in_moto {
+            self.s.muove_tutto();
         }
         self.sveglia();
         if let Some((_, v)) = &mut self.tempi {
@@ -583,11 +598,9 @@ impl Finestra {
     /// orologi che non vanno a tempo fanno durare un'immagine più dell'altra, e il movimento sembra a scatti anche se
     /// le immagini al secondo sono tante. Chi trascina vede ogni passo; il resto va fra 60 e 120 al secondo.
     fn battito(&self) -> u32 {
-        if self.s.attivo.is_some() { return 1 }
-        // La goccia dei menu è il disegno più pesante: a sessanta ci sta sempre, e non cambia ritmo a metà.
-        let goccia = self.app.menu.is_some() || self.app.uscita.is_some() || self.app.pannello.is_some() || self.app.bolla_pannello.si_vede();
-        let meta = if self.s.in_moto && !goccia { 90. } else { 60. };
-        ((self.hz as f32 / meta).round() as u32).clamp(1, 4)
+        // Chi trascina vede novanta immagini al secondo o più: oltre l'occhio non guadagna niente e la scheda video lavora il doppio.
+        if self.s.attivo.is_some() { return ((self.hz as f32 / 90.).round() as u32).clamp(1, 4) }
+        ((self.hz as f32 / 60.).round() as u32).clamp(1, 4)
     }
     /// L'istante di questa immagine. In movimento cade sempre su un passo intero dello schermo: chi disegna può partire un
     /// millisecondo prima o dopo, ma ciò che si muove avanza ogni volta della stessa misura.
@@ -671,7 +684,7 @@ impl Finestra {
             }
         }
         // L'avviso con Annulla comincia a svanire poco prima della fine.
-        let quando = self.app.messaggio.as_ref().map(|m| m.2).into_iter().chain(self.app.tolto.as_ref().map(|x| x.1 - 150.)).reduce(f64::min);
+        let quando = self.app.messaggio.as_ref().map(|m| m.2).into_iter().chain(self.s.sveglia).chain(self.app.tolto.as_ref().map(|x| x.1 - 150.)).reduce(f64::min);
         // Lo sfondo si muove solo mentre Aero è in primo piano.
         let p = &self.app.pref;
         self.muove = !self.s.riduci && p.moving_background && p.sfondo(&p.edition).si_muove() && (self.tempi.is_some() || unsafe { GetForegroundWindow() } == self.hwnd);

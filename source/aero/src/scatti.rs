@@ -2465,6 +2465,128 @@ mod prove {
         assert!(male.is_empty(), "{}", male.join("\n"));
     }
 
+    /// Rifare solo la zona che cambia dà la stessa finestra di rifarla tutta: passando su ogni comando di ogni pagina, e
+    /// trascinando ogni selettore, col vetro e senza.
+    #[test]
+    fn rifare_una_zona_e_come_rifare_tutto() {
+        // Come la finestra, seguendo il ritmo dello schermo. Dice se è bastata una zona.
+        fn immagine(b: &mut Banco, zone: &mut Zone, e: Evento) -> bool {
+            let anima = b.app.anima_pagina;
+            zone.prima(&b.s, &e);
+            if e != Evento::Nessuno {
+                b.t.muta = true;
+                b.passata(e);
+                zone.dopo(&b.s);
+            }
+            b.s.ridisegna = false;
+            b.t.muta = false;
+            let z = b.t.limita(zone.quale().filter(|_| !anima));
+            b.passata(Evento::Nessuno);
+            z
+        }
+        fn uguali(b: &mut Banco) -> usize {
+            let a = b.t.pixel().unwrap().2;
+            let s = (b.s.zona_mossa, b.s.mosso_tutto, b.s.in_moto);
+            b.passata(Evento::Nessuno);
+            (b.s.zona_mossa, b.s.mosso_tutto, b.s.in_moto) = s;
+            a.iter().zip(&b.t.pixel().unwrap().2).filter(|(x, y)| x.abs_diff(**y) > 2).count()
+        }
+        let filo = |vetro: bool| std::thread::spawn(move || {
+            let _turno = Turno::prendi();
+            let (mut male, mut a_zone, mut tutte) = (vec![], 0, 0);
+            super::scene(1080., 720., &PAGINE_PRINCIPALI, |nome, mut b| {
+                b.tema = TEMI.iter().position(|t| t.edizione == "Emerald" && t.scuro).unwrap();
+                b.app.pref.edition = "Emerald".into();
+                (b.t.vetro, b.app.pref.transparency) = (vetro, vetro);
+                b.posa();
+                b.posa();
+                let mut zone = Zone::default();
+                let nodi: Vec<Nodo> = b.s.nodi.iter().filter(|n| !n.spento && n.r.y > 0. && !matches!(n.ruolo, Ruolo::Testo | Ruolo::Titolo | Ruolo::Stato | Ruolo::Immagine | Ruolo::Finestra)).cloned().collect();
+                let mut prova = |b: &mut Banco, zone: &mut Zone, e: Evento, cosa: &str| {
+                    b.s.ora += 1000. / 60.;
+                    // Dove le miniature si muovono da sole si rifà tutto comunque.
+                    tutte += i32::from(!b.app.anima_pagina && b.app.sezione != Sezione::Tastiera);
+                    if immagine(b, zone, e) {
+                        a_zone += 1;
+                        let d = uguali(b);
+                        if d > 40 {
+                            male.push(format!("{nome} vetro={vetro}: {cosa}: {d} valori diversi"));
+                        }
+                    }
+                };
+                for n in &nodi {
+                    b.s.mouse = (n.r.cx(), n.r.cy());
+                    b.s.sopra = b.s.colpito();
+                    prova(&mut b, &mut zone, Evento::Muovi, &n.nome);
+                    for _ in 0..2 {
+                        prova(&mut b, &mut zone, Evento::Nessuno, &n.nome);
+                    }
+                }
+                // Si prende ogni selettore dalla sua prima voce e si va avanti e indietro, senza lasciarlo.
+                for n in nodi.iter().filter(|n| matches!(n.ruolo, Ruolo::Scheda | Ruolo::Radio) && n.scelto == Some(true)) {
+                    b.posa();
+                    b.punta(n.r.cx(), n.r.cy());
+                    b.evento(Evento::Giu(1, false));
+                    for i in 0..5 {
+                        b.s.mouse = (n.r.cx() + 14. * i as f32, n.r.cy() + 2.);
+                        b.s.sopra = b.s.colpito();
+                        prova(&mut b, &mut zone, Evento::Muovi, &format!("trascino {}", n.nome));
+                    }
+                    b.s.attivo = None;
+                    b.punta(2., 300.);
+                }
+            });
+            println!("vetro {vetro}: {a_zone} immagini su {tutte} rifatte a zone");
+            if a_zone * 2 < tutte {
+                male.push(format!("le zone servono a poco: {a_zone} su {tutte}"));
+            }
+            male
+        });
+        let v: Vec<String> = [true, false].map(filo).into_iter().flat_map(|f| f.join().unwrap()).collect();
+        assert!(v.is_empty(), "{}\n{}", v.len(), v.join("\n"));
+    }
+
+    /// Il caso più pesante visto da chi usa Aero: a schermo intero su 180 Hz, trascinando la goccia della barra o passando
+    /// sui comandi.
+    #[test]
+    #[ignore = "misura, non verifica"]
+    fn costo_trascinando_a_schermo_intero() {
+        let _turno = Turno::prendi();
+        for zone_si in [false, true] {
+            let mut b = Banco::nuovo(1240., 697., 1.5484);
+            b.app.luci.tastiera = Some(super::tastiera_di_prova());
+            b.app.sezione = Sezione::Home;
+            b.tema = TEMI.iter().position(|t| t.edizione == "Emerald" && t.scuro).unwrap();
+            b.app.pref.edition = "Emerald".into();
+            b.app.pref.glass_off = vec!["vBarra".into(), "vPannelli".into(), "vMenu".into()];
+            b.posa();
+            b.posa();
+            let r = b.s.nodo(id("barra") ^ ((1 + 7) << 8)).unwrap().r;
+            b.punta(r.cx(), r.cy());
+            b.evento(Evento::Giu(1, false));
+            b.posa();
+            let mut zone = Zone::default();
+            let _ = b.t.pixel();
+            let (mut cpu, t) = (0., std::time::Instant::now());
+            for i in 0..180 {
+                b.s.ora += 1000. / 90.;
+                b.s.mouse.0 = r.cx() + 60. * (i as f32 / 20.).sin();
+                b.s.sopra = b.s.colpito();
+                let q = std::time::Instant::now();
+                zone.prima(&b.s, &Evento::Muovi);
+                b.t.muta = true;
+                b.passata(Evento::Muovi);
+                zone.dopo(&b.s);
+                b.t.muta = false;
+                b.t.limita(zone.quale().filter(|_| zone_si));
+                b.passata(Evento::Nessuno);
+                cpu += q.elapsed().as_secs_f64();
+            }
+            let _ = b.t.pixel();
+            println!("trascinando la barra, {}: {:.2} ms per immagine, {:.2} di processore", if zone_si { "a zone" } else { "intera" }, t.elapsed().as_secs_f64() * 1000. / 180., cpu * 1000. / 180.);
+        }
+    }
+
     /// La pagina sul suo foglio, appoggiata allo sfondo, è la stessa disegnata sopra: in ogni pagina, chiara e scura.
     /// E quando lo sfondo si muove resta giusta senza rifarla.
     #[test]

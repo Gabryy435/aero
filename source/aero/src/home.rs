@@ -332,7 +332,9 @@ impl App {
         if !self.q.cercato {
             // Mentre cerca si vede la forma di ciò che arriverà, non una rotella.
             let o = if ui.s.riduci { 0.1 } else { 0.1 + 0.05 * (ui.s.ora as f32 / 420.).sin() };
-            ui.s.in_moto |= !ui.s.riduci;
+            if !ui.s.riduci {
+                ui.s.muove_tutto();
+            }
             for (dy, l, h) in [(-46., 110., 12.), (-22., 210., 20.), (22., 130., 32.)] {
                 ui.t.riempi(rett(x, r.cy() + dy, l, h), h / 2., ui.velina(o));
             }

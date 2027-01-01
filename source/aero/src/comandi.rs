@@ -555,7 +555,9 @@ impl App {
         let largo = 20. + lt + 16. + lp + 8.;
         let entra = ui.anima(id("tolto"), 1., 160.);
         let esce = ((fine - ora) / 150.).clamp(0., 1.) as f32;
-        ui.s.in_moto |= esce < 1.;
+        if esce < 1. {
+            ui.s.muove_tutto();
+        }
         let o = entra.min(esce);
         let r = rett(((l - largo) / 2.).round(), a - 140. + if ui.s.riduci { 0. } else { 8. * (1. - o) }, largo, 48.);
         ui.t.vetro(r, 24., &tema, o);

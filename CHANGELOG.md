@@ -10,6 +10,7 @@ Versions are `major.minor.patch`: patch for fixes, minor for new things, major w
 
 **Better**
 
+- Moving over a button or dragging a selector redraws only the part of the window that changes, not all of it. On a large 180 Hz screen dragging takes a fraction of the processor and graphics card it did
 - Search opened with Ctrl + K is there at once, and Esc closes it at once. With the mouse it still comes out of its button like a drop
 
 **Fixed**

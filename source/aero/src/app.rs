@@ -780,13 +780,15 @@ impl App {
             s => {
                 ui.blocca = scrive || assente;
                 if s == Sezione::Pulsanti {
+                    // Un nome accende la sua linea e il tasto sul mouse.
+                    ui.sparso = true;
                     self.scena_mouse(ui, l, a);
                     // In volo il mouse passa sopra tutto: allora le scritte si disegnano dopo di lui, più sotto.
                     if !self.vola(self.volo) {
                         self.scritte_pulsanti(ui, l, a);
                     }
                 } else { self.vista_sensibilita(ui, l, a) }
-                ui.blocca = false;
+                (ui.blocca, ui.sparso) = (false, false);
             }
         }
         ui.tema = mio;
@@ -976,6 +978,11 @@ impl App {
 
     /// La barra dell'Aero originale: tre voci, icona sopra e nome sotto, ora di vetro.
     fn barra(&mut self, ui: &mut Ui) {
+        let prima = ui.zona.replace(crate::componenti::zona_pista(self.capsula));
+        self.barra_qui(ui);
+        ui.zona = prima;
+    }
+    fn barra_qui(&mut self, ui: &mut Ui) {
         let ordine = self.pref.layout.visibili("barra");
         let nomi: Vec<String> = ordine.iter().map(|&i| t(BARRA[i].1).to_string()).collect();
         let r = self.capsula;
@@ -1223,7 +1230,10 @@ impl App {
         let ora = ui.s.ora;
         let chi = ui.s.suggerito.take();
         let pronto = chi.as_ref().is_some_and(|c| ora - c.2 >= ATTESA_NOME);
-        ui.s.in_moto |= chi.is_some() && !pronto;
+        // Si aspetta con una sveglia, non ridisegnando per mezzo secondo la stessa immagine.
+        if let Some(c) = chi.as_ref().filter(|_| !pronto) {
+            ui.s.sveglia = Some(c.2 + ATTESA_NOME);
+        }
         let o = ui.anima(id("suggerimento"), f32::from(pronto), 130.);
         let Some((nome, r, _)) = chi.filter(|_| pronto) else { return };
         let p = ui.t.impagina(&nome, Stile::Secondario, None, 1);
@@ -1245,7 +1255,7 @@ impl App {
         let (testo, grave) = if let Some((t, e, _)) = &self.messaggio {
             (t.clone(), *e)
         } else if let Some(n) = self.conto {
-            ui.s.in_moto = true;
+            ui.s.muove_tutto();
             (con("parteFra", ((n - ui.s.ora) / 1000.).ceil().max(1.)), false)
         } else {
             return;

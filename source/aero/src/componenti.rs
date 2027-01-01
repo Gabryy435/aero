@@ -26,6 +26,11 @@ pub const fn lato(alto: f32) -> f32 {
     alto - Stile::Testo.misure().1
 }
 
+/// Fin dove può arrivare la goccia di un selettore, che si gonfia e si allunga, con la sua ombra.
+pub fn zona_pista(r: Rett) -> Rett {
+    rett(r.x - 60., r.y - 30., r.l + 120., r.a + 60.)
+}
+
 impl Ui<'_> {
     /// Pannello con titolo. Restituisce l'area interna sotto il titolo.
     pub fn pannello(&mut self, r: Rett, titolo: &str) -> Rett {
@@ -149,7 +154,9 @@ impl Ui<'_> {
             self.s.presa_pista.verso = None;
         }
         let punta = self.s.presa_pista.verso.filter(|v| v.0 == k).map(|v| v.1).or(scelto);
-        self.s.in_moto |= punta != scelto;
+        if punta != scelto {
+            self.si_muove();
+        }
         let meta = if presa { Some(self.teso(self.s.mouse.0 + self.s.presa_pista.scarto, r.x + centro(0), r.x + centro(n - 1)) - r.x) } else { punta.map(centro) };
         let pillola = meta.map(|m| {
             // In frazioni della pista: ridimensionando la finestra la pillola non deve rincorrere.
@@ -216,6 +223,9 @@ impl Ui<'_> {
     }
 
     pub fn pulsante_con(&mut self, k: Id, r: Rett, testo: &str, icona: Option<Icona>, peso: Peso, spento: bool) -> bool {
+        self.in_zona(r.stringi(-10.), |ui| ui.pulsante_con_qui(k, r, testo, icona, peso, spento))
+    }
+    fn pulsante_con_qui(&mut self, k: Id, r: Rett, testo: &str, icona: Option<Icona>, peso: Peso, spento: bool) -> bool {
         let q = self.tocca(k, r, Ruolo::Pulsante, testo, Extra { spento, ..Default::default() });
         let spento = self.s.nodi.last().unwrap().spento;
         let caldo = self.anima(k ^ 1, if q.sopra { 1. } else { 0. }, TOCCO);
@@ -264,6 +274,9 @@ impl Ui<'_> {
     }
 
     pub fn icona_pulsante(&mut self, k: Id, r: Rett, i: Icona, nome: &str, aperto: Option<bool>) -> bool {
+        self.in_zona(r.stringi(-10.), |ui| ui.icona_pulsante_qui(k, r, i, nome, aperto))
+    }
+    fn icona_pulsante_qui(&mut self, k: Id, r: Rett, i: Icona, nome: &str, aperto: Option<bool>) -> bool {
         let q = self.tocca(k, r, Ruolo::Pulsante, nome, Extra { aperto, ..Default::default() });
         let spento = self.s.nodi.last().unwrap().spento;
         let caldo = self.anima(k ^ 1, if q.sopra || aperto == Some(true) { 1. } else { 0. }, TOCCO);
@@ -277,6 +290,9 @@ impl Ui<'_> {
 
     /// Interruttore: la pillola scivola con una molla e sotto il dito diventa vetro.
     pub fn interruttore(&mut self, k: Id, x: f32, y: f32, nome: &str, su: bool, spento: bool) -> bool {
+        self.in_zona(rett(x, y, LEVA.0, LEVA.1).stringi(-18.), |ui| ui.interruttore_qui(k, x, y, nome, su, spento))
+    }
+    fn interruttore_qui(&mut self, k: Id, x: f32, y: f32, nome: &str, su: bool, spento: bool) -> bool {
         let r = rett(x, y, LEVA.0, LEVA.1);
         let area = rett(x - 2., y - 2., LEVA.0 + 4., LEVA.1 + 4.);
         let q = self.tocca(k, area, Ruolo::Interruttore, nome, Extra { scelto: Some(su), spento, ..Default::default() });
@@ -322,6 +338,9 @@ impl Ui<'_> {
 
     /// Scelta fra poche voci, in una capsula sola.
     pub fn segmenti(&mut self, k: Id, r: Rett, voci: &[String], scelto: Option<usize>, nome: &str, spento: bool) -> Option<usize> {
+        self.in_zona(zona_pista(r), |ui| ui.segmenti_qui(k, r, voci, scelto, nome, spento))
+    }
+    fn segmenti_qui(&mut self, k: Id, r: Rett, voci: &[String], scelto: Option<usize>, nome: &str, spento: bool) -> Option<usize> {
         let t = self.tema_comando(r);
         let spento = spento || self.blocca;
         let velo = if spento { 0.45 } else { 1. };
@@ -375,6 +394,9 @@ impl Ui<'_> {
 
     /// Pulsante che apre un menu e mostra la scelta attuale.
     pub fn tendina(&mut self, k: Id, r: Rett, testo: &str, nome: &str, aperta: bool, spento: bool) -> bool {
+        self.in_zona(r.stringi(-10.), |ui| ui.tendina_qui(k, r, testo, nome, aperta, spento))
+    }
+    fn tendina_qui(&mut self, k: Id, r: Rett, testo: &str, nome: &str, aperta: bool, spento: bool) -> bool {
         let q = self.tocca(k, r, Ruolo::Pulsante, nome, Extra { valore: Some(testo.into()), aperto: Some(aperta), spento, ..Default::default() });
         let t = self.tema_comando(r);
         let velo = if spento || self.blocca { 0.45 } else { 1. };

@@ -419,7 +419,7 @@ impl App {
             Colpo::Niente => {}
         }
         if viva {
-            ui.s.in_moto = true;
+            ui.s.muove_tutto();
             self.etichetta = Some(e);
         }
     }

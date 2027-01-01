@@ -513,7 +513,10 @@ impl App {
         self.passo_tasti(ui, rett(r.x, y, r.l, h1), &m, registra);
         let y2 = y + h1 + if basso { 12. } else { 16. };
         let meta = (r.l - 16.) / 2.;
+        // Un nome accende il suo tasto sul disegno accanto: si rifà tutto il riquadro.
+        let prima = ui.zona.replace(rett(r.x, y2, meta, h2));
         self.passo_mouse(ui, rett(r.x, y2, meta, h2), &m, !dove.is_empty(), registra || non_va.is_some());
+        ui.zona = prima;
         self.passo_quando(ui, rett(r.x + meta + 16., y2, meta, h2), &m, !dove.is_empty() && !registra);
     }
 

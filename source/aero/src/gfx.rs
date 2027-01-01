@@ -32,6 +32,14 @@ pub const fn rett(x: f32, y: f32, l: f32, a: f32) -> Rett {
 }
 
 impl Rett {
+    /// Il più piccolo che li contiene tutti e due.
+    pub fn con(self, q: Rett) -> Rett {
+        let (x, y) = (self.x.min(q.x), self.y.min(q.y));
+        rett(x, y, self.destra().max(q.destra()) - x, self.basso().max(q.basso()) - y)
+    }
+    pub fn incrocia(self, q: Rett) -> bool {
+        self.x < q.destra() && q.x < self.destra() && self.y < q.basso() && q.y < self.basso()
+    }
     pub fn destra(self) -> f32 {
         self.x + self.l
     }
@@ -174,6 +182,8 @@ pub struct Tela {
     foglio: Option<(ID2D1Bitmap1, bool)>,
     /// Questa immagine si disegna sul foglio invece che sullo sfondo.
     staccata: bool,
+    /// Si rifà solo questa zona: il resto della finestra è ancora quello dell'immagine prima.
+    zona: Option<Rett>,
     chiave_fondo: Option<(Tema, u32)>,
     /// Pannelli e testi disegnati, per i controlli automatici.
     pub lastre: Vec<(Rett, Rett)>,
@@ -304,7 +314,7 @@ impl Tela {
             ombra.SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &12f32.to_le_bytes())?;
             Ok(Self {
                 fissate: HashMap::new(), viste: HashMap::new(), giro: 0, versione: 0, senza_scorte: false, colori: Default::default(), factory, d3d, d, dw, formati: HashMap::new(), testi: HashMap::new(), geometrie: HashMap::new(),
-                pennello, tratto, tratto_icona, sfocatura, grado, canale, ombra, sposta, lente, orlo, tono: 0, mappe: HashMap::new(), fondo: None, fondo_vetro: None, disegno: None, foglio: None, staccata: false, chiave_fondo: None, lastre: vec![], taglio: Default::default(), tonde: Default::default(), vecchia: None, sotto: 0., forma_petalo: Default::default(), grana: None, scritti: Default::default(), senza_testo: false, nascosta: false, foto: HashMap::new(), macchia: None, nero: false, senza: 0, immagine: Default::default(), chiara: false, riposo: 0., sfoca: 14., opaco: 0.4, deriva: 0., #[cfg(test)] disegno_dritto: false, scena: None, finale: None, schermo: None, catena: None,
+                pennello, tratto, tratto_icona, sfocatura, grado, canale, ombra, sposta, lente, orlo, tono: 0, mappe: HashMap::new(), fondo: None, fondo_vetro: None, disegno: None, foglio: None, staccata: false, zona: None, chiave_fondo: None, lastre: vec![], taglio: Default::default(), tonde: Default::default(), vecchia: None, sotto: 0., forma_petalo: Default::default(), grana: None, scritti: Default::default(), senza_testo: false, nascosta: false, foto: HashMap::new(), macchia: None, nero: false, senza: 0, immagine: Default::default(), chiara: false, riposo: 0., sfoca: 14., opaco: 0.4, deriva: 0., #[cfg(test)] disegno_dritto: false, scena: None, finale: None, schermo: None, catena: None,
                 pixel: (0, 0), scala: 1., vetro: true, software, muta: false, sopra: false,
             })
         }
@@ -406,8 +416,13 @@ impl Tela {
 
     pub fn inizia(&mut self, tema: &Tema) {
         self.chiara = !tema.scuro;
+        // Uno sfondo che cambia si vede dappertutto.
+        if self.zona.is_some() && self.chiave_fondo.is_none() {
+            self.zona = None;
+        }
         self.sopra = false;
-        if !self.muta {
+        // Chi sta fuori dalla zona non viene disegnato, ma le sue scorte servono ancora.
+        if !self.muta && self.zona.is_none() {
             self.giro = self.giro.wrapping_add(1);
             let g = self.giro;
             self.fissate.retain(|_, f| g.wrapping_sub(f.usata) < RESTA);
@@ -440,8 +455,28 @@ impl Tela {
         }
         unsafe {
             self.d.SetTarget(self.scena.as_ref().unwrap());
+            self.entra_in_zona();
             self.d.DrawImage(self.fondo.as_ref().unwrap(), None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
         }
+    }
+    /// Prima di disegnare solo una parte. Vero se si può: niente dissolvenze in corso, e uno sfondo già pronto.
+    pub fn limita(&mut self, z: Option<Rett>) -> bool {
+        self.zona = z.filter(|_| self.vecchia.is_none() && self.macchia.is_none() && self.chiave_fondo.is_some() && !self.staccata).map(|z| self.sui_pixel(z));
+        self.zona.is_some()
+    }
+    unsafe fn entra_in_zona(&self) {
+        if let Some(z) = self.zona {
+            unsafe { self.d.PushAxisAlignedClip(&z.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) };
+        }
+    }
+    unsafe fn esci_dalla_zona(&self) {
+        if self.zona.is_some() {
+            unsafe { self.d.PopAxisAlignedClip() };
+        }
+    }
+    /// Niente di ciò che sta in `r` si vede in questa immagine: non vale la pena dirlo alla scheda grafica.
+    fn fuori(&self, r: Rett) -> bool {
+        self.zona.is_some_and(|z| !z.incrocia(r.stringi(-3.)))
     }
 
     /// Da qui in poi si disegna sopra il contenuto: capsula, menu e pannello.
@@ -455,7 +490,9 @@ impl Tela {
         }
         unsafe {
             self.d.SetTransform(&Matrix3x2::identity());
+            self.esci_dalla_zona();
             self.d.SetTarget(self.finale.as_ref().unwrap());
+            self.entra_in_zona();
             self.d.DrawImage(self.scena.as_ref().unwrap(), None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
         }
     }
@@ -555,6 +592,8 @@ impl Tela {
         if !self.nero {
             self.stendi_grana();
         }
+        unsafe { self.esci_dalla_zona() };
+        self.zona = None;
         self.mostra()
     }
     /// Lo sfondo, e sopra il foglio con la pagina.
@@ -754,7 +793,7 @@ impl Tela {
     }
 
     pub fn riempi(&self, r: Rett, raggio: f32, c: Colore) {
-        if self.muta || c.0[3] <= 0. {
+        if self.muta || c.0[3] <= 0. || self.fuori(r) {
             return;
         }
         let p = self.tinta(c);
@@ -782,7 +821,7 @@ impl Tela {
 
     /// Il bordo sta tutto dentro il rettangolo, come in un controllo vero.
     pub fn bordo(&self, r: Rett, raggio: f32, spessore: f32, c: Colore) {
-        if self.muta || c.0[3] <= 0. {
+        if self.muta || c.0[3] <= 0. || self.fuori(r) {
             return;
         }
         let spessore = if spessore <= 1. { crate::tema::sottile(spessore, self.scala) } else { spessore };
@@ -923,6 +962,9 @@ impl Tela {
     }
 
     pub fn icona(&mut self, i: Icona, x: f32, y: f32, c: Colore) {
+        if self.fuori(rett(x - 2., y - 2., 28., 28.)) {
+            return;
+        }
         let spessore = if i == Icona::Punti { 2.2 } else { 1.5 };
         self.figura(Chiave::Icona(i), x, y, 1., None, Some((c, spessore)), false);
     }
@@ -1364,7 +1406,10 @@ impl Tela {
             let prima = self.d.GetTarget()?;
             self.d.SetTarget(&b);
             self.d.Clear(None);
+            // Lì le misure sono altre: la zona della finestra non c'entra.
+            let zona = self.zona.take();
             cosa(self, (x0 / s, y0 / s));
+            self.zona = zona;
             self.d.SetTarget(&prima);
         }
         let dove = (x0 as i32 - (ancora.x * s).floor() as i32, y0 as i32 - (ancora.y * s).floor() as i32);
@@ -1374,6 +1419,9 @@ impl Tela {
     /// La stessa cosa per chi disegna da fuori: vero se era già pronto, altrimenti `cosa` riceve
     /// di quanto spostarsi. `k` deve contenere tutto ciò da cui il disegno dipende.
     pub fn scorta(&mut self, k: &[f32], t: &Tema, area: Rett, cosa: impl Fn(&mut Self, (f32, f32))) {
+        if self.fuori(area) {
+            return;
+        }
         if self.muta {
             return;
         }
@@ -1489,6 +1537,9 @@ impl Tela {
 
     /// Lo sfondo di un'edizione dentro un riquadro arrotondato.
     pub fn quadro(&mut self, r: Rett, raggio: f32, t: &Tema) {
+        if self.fuori(r) {
+            return;
+        }
         if self.muta {
             return;
         }
@@ -1636,6 +1687,9 @@ impl Tela {
 
     /// Una lastra più piccola appoggiata su un pannello: gruppi, vassoi, riquadri.
     pub fn lastrina(&mut self, r: Rett, raggio: f32, t: &Tema) {
+        if self.fuori(r.stringi(-40.)) {
+            return;
+        }
         if self.muta {
             return;
         }
@@ -1650,6 +1704,9 @@ impl Tela {
     /// Il corpo di un comando: pulsanti, campi e selettori. `a` è quanto è chiaro il velo che lo segna;
     /// col vetro il velo si appoggia su una goccia che piega lo sfondo, con lo stesso peso alla vista.
     pub fn capsula(&mut self, r: Rett, t: &Tema, a: f32, vetro: bool) {
+        if self.fuori(r.stringi(-40.)) {
+            return;
+        }
         if self.muta || r.l < 8. {
             return;
         }
@@ -1772,7 +1829,7 @@ impl Tela {
             rett(x, y, (r.destra().min(t.destra()) - x).max(0.), (r.basso().min(t.basso()) - y).max(0.))
         });
         self.lastre.push((r, v));
-        if self.muta {
+        if self.muta || self.fuori(r.stringi(-60.)) {
             return;
         }
         if self.di_vetro(V_PANNELLI) {
@@ -1791,6 +1848,9 @@ impl Tela {
     }
     /// La barra di navigazione: sotto ha solo lo sfondo, quindi può essere molto più limpida.
     pub fn vetro_barra(&mut self, r: Rett, raggio: f32, t: &Tema) {
+        if self.fuori(r.stringi(-60.)) {
+            return;
+        }
         self.vetro_di(r, raggio, t, 1., 1.5, (0.52, 0.), V_BARRA);
     }
     #[allow(clippy::too_many_arguments)]
@@ -2125,7 +2185,7 @@ impl Tela {
             if cfg!(test) {
                 self.scritti.borrow_mut().push((rett(x, y, t.l, t.a), c));
             }
-            if self.senza_testo {
+            if self.senza_testo || self.zona.is_some() && self.fuori(rett(x - 6., y - 6., self.misure().0.max(t.l) , t.a + 12.)) {
                 return;
             }
             unsafe { self.d.DrawTextLayout(punto(x, y), &t.layout, self.tinta(c), D2D1_DRAW_TEXT_OPTIONS_NONE) };

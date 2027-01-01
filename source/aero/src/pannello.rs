@@ -190,9 +190,8 @@ impl App {
         let tema = ui.tema;
         let zona = rett(r.x, r.y, r.l - destra, r.a);
         let q = ui.tocca(k, zona, Ruolo::Radio, nome, Extra { valore: (!nota.is_empty()).then(|| nota.into()), scelto: Some(qui), spento, ..Default::default() });
-        let caldo = ui.anima(k ^ 1, f32::from(q.sopra), 100.);
-        let su = ui.anima(k ^ 2, f32::from(qui), 160.);
-        let pieno = ui.anima(k ^ 4, f32::from(qui && vera), 160.);
+        // La riga si accende tutta, anche sotto il tasto che ha a destra.
+        let (caldo, su, pieno) = ui.in_zona(r.stringi(-8.), |ui| (ui.anima(k ^ 1, f32::from(q.sopra), 100.), ui.anima(k ^ 2, f32::from(qui), 160.), ui.anima(k ^ 4, f32::from(qui && vera), 160.)));
         let velo = if spento { 0.45 } else { 1. };
         let tondo = concentrico(TONDO, 12.);
         ui.t.riempi(r, tondo, ui.velina(0.05 * caldo * (1. - su)));

@@ -271,6 +271,8 @@ impl App {
                 let sx = ((sotto.l - 16.) * 0.54).round();
                 let re = rett(sotto.x, sotto.y, sx, sotto.a);
                 self.pannello_effetti(ui, re, &lu, pronta);
+                // Le miniature degli effetti seguono l'orologio: ogni immagine le vuole tutte.
+                ui.s.mosso_tutto = true;
                 self.vive.push(Viva::Effetti(re, pronta));
                 self.pannello_opzioni(ui, rett(sotto.x + sx + 16., sotto.y, sotto.l - sx - 16., sotto.a), pronta);
             }
@@ -864,7 +866,9 @@ impl App {
         const PIENA: f64 = 900.;
         let passato = self.accesa.map_or(PIENA, |da| ui.s.ora - da);
         let parte = passato < PIENA && !ui.s.riduci;
-        ui.s.in_moto |= parte;
+        if parte {
+            ui.s.muove_tutto();
+        }
         (0..=tasti_tastiera().len()).map(|i| {
             let (x, y, m) = centro_tasto(i);
             let (c, f) = colore_effetto(&self.quadro_luci, x, y, m, tempo, tocchi);
