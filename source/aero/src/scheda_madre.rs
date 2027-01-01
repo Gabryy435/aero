@@ -162,13 +162,24 @@ impl App {
             let lp = ui.larghezza_alto(t("ventoleApri"), 48.) + 24.;
             let nota = if occupata { t("attesaPermesso") } else { v.errore.as_deref().map_or(t("ventoleNota"), t) };
             let p = ui.t.impagina(nota, Stile::Testo, Some((r.l - 80.).min(460.)), 3);
-            let m = rett(r.cx() - (p.l.max(lp) + 64.) / 2., g.cy() - (48. + 16. + p.a + 48.) / 2., p.l.max(lp) + 64., 48. + 16. + p.a + 48.);
+            // Una scheda mai vista: ciò che ha risposto si può copiare e mandare a chi fa Aero.
+            let dettagli = if occupata { "" } else { v.dettagli.trim() };
+            let sotto = if dettagli.is_empty() { 0. } else { 16. + 40. };
+            let alto = 48. + 16. + p.a + sotto + 48.;
+            let m = rett(r.cx() - (p.l.max(lp) + 64.) / 2., g.cy() - alto / 2., p.l.max(lp) + 64., alto);
             ui.t.riempi(m, TONDO_GRUPPO, tema.superficie);
             ui.t.bordo(m, TONDO_GRUPPO, 1., ui.velina(0.12));
             if ui.pulsante(id("apri ventole"), rett((r.cx() - lp / 2.).round(), m.y + 24., lp, 48.), t("ventoleApri"), Peso::Primario, occupata) {
                 self.chiedi_ventole(Lavoro::Apri);
             }
             ui.paragrafo(rett(r.cx() - p.l / 2. - 2., m.y + 24. + 48. + 16., p.l + 4., 0.), nota, Stile::Testo, tema.secondario, 3, Allinea::Centro);
+            if sotto > 0. {
+                let lc = ui.larghezza_pulsante(t("vDettagli"));
+                if ui.pulsante(id("dettagli ventole"), rett((r.cx() - lc / 2.).round(), m.basso() - 24. - 40., lc, 40.), t("vDettagli"), Peso::Secondario, false) {
+                    let s = self.scheda.as_ref().map_or(String::new(), |s| format!("{}, {}", s.nome, s.bios));
+                    self.effetti.push(Effetto::Copia(format!("Aero {}\n{s}\n{dettagli}", env!("CARGO_PKG_VERSION"))));
+                }
+            }
             return;
         };
         self.ventola_qui = f.tipo;

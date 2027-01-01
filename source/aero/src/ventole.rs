@@ -99,6 +99,9 @@ pub enum Lavoro {
 struct Risposta {
     ventole: Vec<Ventola>,
     errore: Option<String>,
+    /// Parola per parola ciò che la scheda ha risposto, quando non si capisce.
+    #[serde(default)]
+    dettagli: String,
 }
 
 /// La scheda, vera o finta.
@@ -109,6 +112,10 @@ trait Scheda {
     fn metti_curva(&mut self, tipo: u8, modo: &str, c: &Curva) -> Result<(), String>;
     fn ricordo(&self, tipo: u8) -> Option<ComEra>;
     fn ricorda(&mut self, tipo: u8, v: Option<&ComEra>) -> bool;
+    /// Che cosa risponde davvero, per capire una scheda mai vista. Legge soltanto.
+    fn racconta(&mut self) -> String {
+        String::new()
+    }
 }
 
 fn leggi(s: &mut impl Scheda) -> Vec<Ventola> {
@@ -178,7 +185,8 @@ fn esegui(s: &mut impl Scheda, l: &Lavoro) -> Risposta {
     };
     let ventole = leggi(s);
     let errore = esito.err().map(|e| if ["vErrore", "vCorretta", "valori"].contains(&e.as_str()) { e } else { "vNonRisponde".into() });
-    Risposta { errore: errore.or(ventole.is_empty().then(|| "vNessuna".into())), ventole }
+    let dettagli = if ventole.is_empty() { s.racconta() } else { String::new() };
+    Risposta { errore: errore.or(ventole.is_empty().then(|| "vNessuna".into())), ventole, dettagli }
 }
 
 // ---------- la scheda vera ----------
@@ -195,17 +203,47 @@ struct Asus {
 impl Asus {
     fn apri() -> Result<Self, String> {
         let c = Classe::apri(r"root\wmi", "ASUSManagement")?;
-        let con_sorgente = c.parametri("SetFanPolicy")?.iter().any(|p| p == "Source");
-        Ok(Self { c, con_sorgente, ultima: None })
+        let con_sorgente = c.parametri("SetFanPolicy")?.iter().any(|p| p.0 == "Source");
+        // Di solito la scheda dice da sé a chi parlare. Se non lo dice, o se quello non risponde, si prova con ogni porta ACPI.
+        let mut posti = c.trovati.clone();
+        posti.extend(crate::hid::instances("ACPI", r"ACPI\PNP0C14").unwrap_or_default().iter().map(|d| porta(d)).filter(|p| !c.trovati.contains(p)));
+        let primo = c.in_uso();
+        let mut s = Self { c, con_sorgente, ultima: None };
+        let risponde = posti.iter().any(|p| {
+            s.c.usa(p);
+            s.ultima = None;
+            TIPI.into_iter().any(|t| s.regola(t).is_ok())
+        });
+        if !risponde {
+            s.c.usa(&primo);
+        }
+        Ok(s)
     }
+    /// Solo per leggere: ciò che questa scheda vuole in più, e Aero non conosce, parte vuoto.
     fn chiedi(&mut self, metodo: &'static str, tipo: u8, altre: &[(&str, Valore)]) -> Result<Valori, String> {
-        let parti = |t: u8| [("FanType", Valore::Numero(t.into()))].into_iter().chain(altre.iter().cloned()).collect::<Vec<_>>();
+        let vuole = self.c.parametri(metodo)?;
+        let parti = |t: u8| vuole.iter().map(|(n, testo)| {
+            let v = altre.iter().find(|a| a.0 == n).map(|a| a.1.clone());
+            (n.as_str(), if n == "FanType" { Valore::Numero(t.into()) } else { v.unwrap_or(if *testo { Valore::Testo(String::new()) } else { Valore::Numero(0) }) })
+        }).collect::<Vec<_>>();
         if self.ultima == Some((metodo, tipo)) {
             let _ = self.c.chiama(metodo, &parti(if tipo == 0 { 1 } else { 0 }));
         }
         self.ultima = Some((metodo, tipo));
         bene(self.c.chiama(metodo, &parti(tipo))?)
     }
+}
+/// Il sensore può mancare: sulle schede AM5 la ventola del processore lo lascia vuoto, e non per questo non c'è.
+fn regola_da(v: &Valori, con_sorgente: bool) -> Result<Regola, String> {
+    Ok(Regola { modo: testo(v, "Mode")?, allarme: numero(v, "LowLimit")?, profilo: testo(v, "Profile")?, sorgente: con_sorgente.then(|| testo(v, "Source").unwrap_or_default()) })
+}
+/// Con quale modo si chiede la curva. Dove la scheda sceglie da sé (AUTO) alcune vogliono sentirsi dire PWM.
+fn modi_curva(modo: &str) -> &'static [&'static str] {
+    if modo == "AUTO" { &["AUTO", "PWM"] } else if modo == "DC" { &["DC"] } else { &["PWM"] }
+}
+/// Come WMI chiama l'oggetto di un dispositivo: il suo nome con le barre doppie, e il primo blocco.
+fn porta(dispositivo: &str) -> String {
+    format!("ASUSManagement.InstanceName=\"{}_0\"", dispositivo.replace('\\', r"\\"))
 }
 fn bene(v: Valori) -> Result<Valori, String> {
     match v.get("ErrorCode") {
@@ -223,18 +261,32 @@ const PUNTI: [&str; 6] = ["LowTemp", "LowDuty", "MidTemp", "MidDuty", "HighTemp"
 
 impl Scheda for Asus {
     fn regola(&mut self, tipo: u8) -> Result<Regola, String> {
-        let v = self.chiedi("GetFanPolicy", tipo, &[])?;
-        Ok(Regola { modo: testo(&v, "Mode")?, allarme: numero(&v, "LowLimit")?, profilo: testo(&v, "Profile")?, sorgente: if self.con_sorgente { Some(testo(&v, "Source")?) } else { None } })
+        regola_da(&self.chiedi("GetFanPolicy", tipo, &[])?, self.con_sorgente)
     }
     fn metti_regola(&mut self, tipo: u8, r: &Regola) -> Result<(), String> {
-        let mut p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo(r.modo.clone())), ("LowLimit", Valore::Numero(r.allarme)), ("Profile", Valore::Testo(r.profilo.clone()))];
-        if let Some(s) = &r.sorgente {
-            p.push(("Source", Valore::Testo(s.clone())));
+        let p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo(r.modo.clone())), ("LowLimit", Valore::Numero(r.allarme)), ("Profile", Valore::Testo(r.profilo.clone()))];
+        // Il sensore lasciato vuoto si riscrive vuoto; se la scheda non lo vuole così, è quello del processore.
+        let prove = match r.sorgente.as_deref() { None => vec![None], Some("") => vec![Some(""), Some("CPU")], s => vec![s] };
+        let mut esito = Err(String::new());
+        for s in prove {
+            let mut p = p.clone();
+            p.extend(s.map(|s| ("Source", Valore::Testo(s.into()))));
+            esito = self.c.chiama("SetFanPolicy", &p).and_then(bene).map(|_| ());
+            if esito.is_ok() {
+                break;
+            }
         }
-        bene(self.c.chiama("SetFanPolicy", &p)?).map(|_| ())
+        esito
     }
     fn curva(&mut self, tipo: u8, modo: &str) -> Result<Curva, String> {
-        let v = self.chiedi("GetManualFanCurve", tipo, &[("Mode", Valore::Testo(modo.into()))])?;
+        let mut v = Err(String::new());
+        for m in modi_curva(modo) {
+            v = self.chiedi("GetManualFanCurve", tipo, &[("Mode", Valore::Testo((*m).into()))]);
+            if v.is_ok() {
+                break;
+            }
+        }
+        let v = v?;
         let mut c = [0; 6];
         for (x, n) in c.iter_mut().zip(PUNTI) {
             *x = u8::try_from(numero(&v, n)?).map_err(|_| n.to_string())?;
@@ -242,9 +294,16 @@ impl Scheda for Asus {
         Ok(c)
     }
     fn metti_curva(&mut self, tipo: u8, modo: &str, c: &Curva) -> Result<(), String> {
-        let mut p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo(modo.into()))];
-        p.extend(PUNTI.iter().zip(c).map(|(n, v)| (*n, Valore::Numero((*v).into()))));
-        bene(self.c.chiama("SetManualFanCurve", &p)?).map(|_| ())
+        let mut esito = Err(String::new());
+        for m in modi_curva(modo) {
+            let mut p = vec![("FanType", Valore::Numero(tipo.into())), ("Mode", Valore::Testo((*m).into()))];
+            p.extend(PUNTI.iter().zip(c).map(|(n, v)| (*n, Valore::Numero((*v).into()))));
+            esito = self.c.chiama("SetManualFanCurve", &p).and_then(bene).map(|_| ());
+            if esito.is_ok() {
+                break;
+            }
+        }
+        esito
     }
     fn ricordo(&self, tipo: u8) -> Option<ComEra> {
         serde_json::from_str(&crate::sistema::testo_di_registro(RICORDI, &tipo.to_string())?).ok()
@@ -252,6 +311,19 @@ impl Scheda for Asus {
     fn ricorda(&mut self, tipo: u8, v: Option<&ComEra>) -> bool {
         let t = v.map(|v| serde_json::to_string(v).unwrap_or_default());
         crate::sistema::scrivi_registro(RICORDI, &tipo.to_string(), t.as_deref())
+    }
+    fn racconta(&mut self) -> String {
+        let mut r: Vec<String> = ["GetFanPolicy", "SetFanPolicy", "GetManualFanCurve", "SetManualFanCurve"].map(|m| self.c.firma(m)).into();
+        r.push(format!("trovati {:?} {}", self.c.trovati, self.c.nota));
+        r.push(format!("porte {:?}", crate::hid::instances("ACPI", r"ACPI\PNP0C14").unwrap_or_default()));
+        r.push(format!("in uso {}", self.c.in_uso()));
+        for t in 0..=4u8 {
+            r.push(format!("{t}: {:?}", self.c.chiama("GetFanPolicy", &[("FanType", Valore::Numero(t.into()))])));
+        }
+        for m in ["PWM", "DC", "AUTO"] {
+            r.push(format!("0 {m}: {:?}", self.c.chiama("GetManualFanCurve", &[("FanType", Valore::Numero(0)), ("Mode", Valore::Testo(m.into()))])));
+        }
+        r.join("\n")
     }
 }
 
@@ -274,7 +346,7 @@ pub fn servi(nome: &str) -> i32 {
         let Some(l) = riga.ok().filter(|r| r.len() < 256).and_then(|r| serde_json::from_str::<Lavoro>(&r).ok()) else { return 0 };
         let r = match &mut scheda {
             Ok(s) => esegui(s, &l),
-            Err(_) => Risposta { errore: Some("vNonRisponde".into()), ..Default::default() },
+            Err(e) => Risposta { errore: Some("vNonRisponde".into()), dettagli: e.clone(), ..Default::default() },
         };
         if writeln!(scrivi, "{}", serde_json::to_string(&r).unwrap_or_default()).is_err() {
             return 0;
@@ -290,6 +362,7 @@ pub struct Quadro {
     pub in_corso: Option<Lavoro>,
     pub ventole: Vec<Ventola>,
     pub errore: Option<String>,
+    pub dettagli: String,
 }
 
 /// Il capo che sta nella finestra. Il filo nasce alla prima richiesta.
@@ -365,7 +438,7 @@ fn filo(avvia: impl FnOnce(&str) -> Option<windows::Win32::Foundation::HANDLE>, 
             quadro.lock().unwrap().in_corso = Some(l.clone());
             writeln!(scrivi, "{}", serde_json::to_string(&l).unwrap_or_default()).map_err(|_| guasto())?;
             let r: Risposta = righe.next().and_then(Result::ok).and_then(|r| serde_json::from_str(&r).ok()).ok_or_else(guasto)?;
-            *quadro.lock().unwrap() = Quadro { aperta: true, in_corso: None, ventole: r.ventole, errore: r.errore };
+            *quadro.lock().unwrap() = Quadro { aperta: true, in_corso: None, ventole: r.ventole, errore: r.errore, dettagli: r.dettagli };
             avvisa();
         }
     }
@@ -507,6 +580,33 @@ mod prove {
         let (posta, arrivo) = channel();
         posta.send(Lavoro::Apri).unwrap();
         assert_eq!(filo(|_| None, &arrivo, &Mutex::new(Quadro::default()), &|| {}), Err("bloccoNegato".into()));
+    }
+    /// Sulla scheda di questo PC, da amministratore e in sola lettura: scrive ciò che trova in un file.
+    #[test]
+    #[ignore]
+    fn scheda_vera_in_lettura() {
+        let t = match Asus::apri() {
+            Ok(mut s) => format!("{:?}\n{}", leggi(&mut s), s.racconta()),
+            Err(e) => e,
+        };
+        std::fs::write(std::env::temp_dir().join("aero-ventole-prova.txt"), t).unwrap();
+    }
+    /// Le risposte vere di una PRIME Z370-P e quelle documentate per le schede AM5, dove il sensore del processore è vuoto.
+    #[test]
+    fn la_ventola_senza_sensore_si_legge_lo_stesso() {
+        let v = |campi: &[(&str, Valore)]| campi.iter().map(|(n, v)| (n.to_string(), v.clone())).collect::<Valori>();
+        let (t, n) = (|s: &str| Valore::Testo(s.into()), Valore::Numero);
+        let z370 = v(&[("ErrorCode", n(0)), ("LowLimit", n(200)), ("Mode", t("PWM")), ("Profile", t("MANUAL"))]);
+        assert_eq!(regola_da(&z370, false).unwrap().sorgente, None);
+        let am5 = v(&[("ErrorCode", n(0)), ("LowLimit", n(200)), ("Mode", t("AUTO")), ("Profile", t("STANDARD"))]);
+        assert_eq!(regola_da(&am5, true).unwrap(), Regola { modo: "AUTO".into(), allarme: 200, profilo: "STANDARD".into(), sorgente: Some(String::new()) });
+        // Un attacco senza ventola risponde 3, e resta fuori.
+        assert!(bene(v(&[("ErrorCode", n(3)), ("LowLimit", n(0))])).is_err());
+        assert_eq!((modi_curva("AUTO"), modi_curva("DC"), modi_curva("PWM")), (&["AUTO", "PWM"][..], &["DC"][..], &["PWM"][..]));
+    }
+    #[test]
+    fn la_porta_si_scrive_come_vuole_windows() {
+        assert_eq!(porta(r"ACPI\PNP0C14\ASUSWMI"), r#"ASUSManagement.InstanceName="ACPI\\PNP0C14\\ASUSWMI_0""#);
     }
     #[test]
     fn il_canale_accetta_solo_il_suo_nome() {

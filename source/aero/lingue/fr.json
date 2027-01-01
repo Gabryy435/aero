@@ -692,5 +692,8 @@
  "barraFn": "Barre tactile seulement avec Fn",
  "barraFnNota": "Désactivé, la barre règle le volume toute seule",
  "nvBarra": "La barre tactile fonctionne|Glissez pour changer le volume, dans chaque profil. Pour qu’elle réponde seulement avec Fn, un interrupteur se trouve sur la page du clavier, dans Jeu",
- "nvNomi": "Les noms de vos profils|Les profils du clavier portent le même nom que dans Armoury Crate, et toucher la barre fait ce que vous aviez choisi là-bas"
+ "nvNomi": "Les noms de vos profils|Les profils du clavier portent le même nom que dans Armoury Crate, et toucher la barre fait ce que vous aviez choisi là-bas",
+ "vDettagli": "Copier les détails",
+ "vCopiati": "Détails copiés : collez-les à la personne qui vous aide avec Aero",
+ "nvVentole": "Ventilateurs sur les cartes B650|Aero les cherche d’une nouvelle façon. Si une carte ne les montre toujours pas, un bouton copie sa réponse"
 }

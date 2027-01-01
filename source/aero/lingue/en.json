@@ -692,5 +692,8 @@
  "barraFn": "Touch bar only with Fn",
  "barraFnNota": "When off, the bar changes the volume by itself",
  "nvBarra": "The touch bar works|Slide to change the volume, in every profile. If you prefer it to answer only while you hold Fn, there is a switch on the keyboard page, under Gaming",
- "nvNomi": "The names of your profiles|Keyboard profiles are called as in Armoury Crate, and touching the bar does what you had chosen there"
+ "nvNomi": "The names of your profiles|Keyboard profiles are called as in Armoury Crate, and touching the bar does what you had chosen there",
+ "vDettagli": "Copy the details",
+ "vCopiati": "Details copied: paste them to whoever helps you with Aero",
+ "nvVentole": "Fans on B650 boards|Aero looks for them in a new way. If a board still does not show them, a button copies what it answered"
 }

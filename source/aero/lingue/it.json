@@ -692,5 +692,8 @@
  "barraFn": "Barra touch solo con Fn",
  "barraFnNota": "Spenta, la barra cambia il volume da sola",
  "nvBarra": "La barra touch funziona|Scorrendo cambi il volume, in ogni profilo. Se preferisci che risponda solo tenendo premuto Fn c’è un interruttore nella pagina della tastiera, in Gioco",
- "nvNomi": "I nomi dei tuoi profili|I profili della tastiera si chiamano come in Armoury Crate, e i tocchi della barra fanno quello che avevi scelto lì"
+ "nvNomi": "I nomi dei tuoi profili|I profili della tastiera si chiamano come in Armoury Crate, e i tocchi della barra fanno quello che avevi scelto lì",
+ "vDettagli": "Copia i dettagli",
+ "vCopiati": "Dettagli copiati: incollali a chi ti aiuta con Aero",
+ "nvVentole": "Ventole sulle schede B650|Aero le cerca in un modo nuovo. Se una scheda ancora non le mostra, un pulsante copia ciò che ha risposto"
 }

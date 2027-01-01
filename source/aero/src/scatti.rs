@@ -4002,6 +4002,11 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
             b.app.ventole = crate::ventole::Quadro { aperta, ventole: if aperta { vec![v(0, "MANUAL", true), v(1, "STANDARD", false), v(2, "MANUAL", true)] } else { vec![] }, ..Default::default() };
         });
     }
+    con("scheda-madre-muta", &|b| {
+        b.app.sezione = Sezione::Scheda;
+        b.app.scheda = Some(crate::scheda_madre::Scheda { nome: "TUF GAMING B650-PLUS".into(), bios: "BIOS 3057 · 2024-10-29".into() });
+        b.app.ventole = crate::ventole::Quadro { aperta: true, errore: Some("vNessuna".into()), dettagli: "0: Err".into(), ..Default::default() };
+    });
     for (n, i) in [("impostazioni-vetro", 1), ("impostazioni-generali", 2), ("impostazioni-lingua", 3)] {
         con(n, &|b| (b.app.sezione, b.app.pagina_imp) = (Sezione::Impostazioni, i));
     }

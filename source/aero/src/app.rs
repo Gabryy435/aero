@@ -135,6 +135,8 @@ pub enum Effetto {
     /// Una delle combinazioni di Windows.
     Energia(usize),
     Ventole(crate::ventole::Lavoro),
+    /// Un testo negli appunti.
+    Copia(String),
     /// La pagina di assistenza della scheda madre, nel browser.
     SitoAsus,
 }

@@ -692,5 +692,8 @@
  "barraFn": "Bara tactilă doar cu Fn",
  "barraFnNota": "Oprit, bara schimbă singură volumul",
  "nvBarra": "Bara tactilă funcționează|Glisezi și schimbi volumul, în orice profil. Dacă vrei să răspundă doar cu Fn apăsat, ai un comutator în pagina tastaturii, la Joc",
- "nvNomi": "Numele profilurilor tale|Profilurile tastaturii se numesc ca în Armoury Crate, iar atingerea barei face ce ai ales acolo"
+ "nvNomi": "Numele profilurilor tale|Profilurile tastaturii se numesc ca în Armoury Crate, iar atingerea barei face ce ai ales acolo",
+ "vDettagli": "Copiază detaliile",
+ "vCopiati": "Detalii copiate: lipește-le celui care te ajută cu Aero",
+ "nvVentole": "Ventilatoare pe plăcile B650|Aero le caută într-un mod nou. Dacă o placă tot nu le arată, un buton copiază răspunsul ei"
 }

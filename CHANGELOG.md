@@ -2,6 +2,17 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.7.1-beta
+
+**Fixed**
+
+- Fans on AM5 boards such as the TUF B650: Aero asked for a sensor name that these boards can leave empty for the processor fan, and then said it found no fans
+- A board that does not say where to send the requests is now found in a second way, and boards that choose between PWM and DC by themselves are asked for their curve in the way they expect
+
+**New**
+
+- If a board still shows no fans, "Copy the details" puts its exact answers on the clipboard, to send them to whoever helps you
+
 ## 1.7.0-beta
 
 **New**

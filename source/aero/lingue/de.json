@@ -692,5 +692,8 @@
  "barraFn": "Touchleiste nur mit Fn",
  "barraFnNota": "Ausgeschaltet regelt die Leiste die Lautstärke allein",
  "nvBarra": "Die Touchleiste funktioniert|Wischen ändert die Lautstärke, in jedem Profil. Soll sie nur mit gedrückter Fn-Taste reagieren, gibt es einen Schalter auf der Tastaturseite unter Spiel",
- "nvNomi": "Die Namen deiner Profile|Die Tastaturprofile heißen wie in Armoury Crate, und das Antippen der Leiste tut, was du dort gewählt hattest"
+ "nvNomi": "Die Namen deiner Profile|Die Tastaturprofile heißen wie in Armoury Crate, und das Antippen der Leiste tut, was du dort gewählt hattest",
+ "vDettagli": "Details kopieren",
+ "vCopiati": "Details kopiert: Füge sie bei der Person ein, die dir mit Aero hilft",
+ "nvVentole": "Lüfter auf B650-Mainboards|Aero sucht sie auf neue Weise. Zeigt ein Mainboard sie noch nicht, kopiert eine Taste seine Antwort"
 }

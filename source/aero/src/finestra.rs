@@ -1208,6 +1208,10 @@ fn esegui_effetti() {
                             con(|f| f.app.bloccando = None);
                         }
                     }
+                    Effetto::Copia(testo) => {
+                        crate::sistema::scrivi_appunti(&testo);
+                        con(|f| { let ora = f.s.ora; f.app.avvisa(ora, t("vCopiati"), false); });
+                    }
                     Effetto::Energia(i) => {
                         if con(|f| f.isolata) == Some(false) && !crate::scheda_madre::metti_energia(i) {
                             con(|f| {

@@ -20,6 +20,9 @@ pub struct Classe {
     classe: IWbemClassObject,
     /// L'oggetto su cui chiamare. I metodi che non ne hanno bisogno usano il nome della classe.
     percorso: BSTR,
+    /// Tutti gli oggetti che la classe ha detto di avere, e l'errore se non l'ha voluto dire.
+    pub trovati: Vec<String>,
+    pub nota: String,
 }
 
 fn errore(e: windows::core::Error) -> String {
@@ -37,33 +40,44 @@ impl Classe {
             let mut classe = None;
             servizi.GetObject(&BSTR::from(nome), WBEM_GENERIC_FLAG_TYPE(0), None, Some(&mut classe), None).map_err(errore)?;
             let classe = classe.ok_or("classe")?;
-            let mut percorso = BSTR::from(nome);
-            if let Ok(tutti) = servizi.CreateInstanceEnum(&BSTR::from(nome), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, None) {
-                let (mut uno, mut n) = ([None], 0u32);
-                let _ = tutti.Next(5000, &mut uno, &mut n);
-                if let Some(Valore::Testo(p)) = uno[0].as_ref().and_then(|o| prendi(o, "__RELPATH")) {
-                    percorso = BSTR::from(p);
-                }
+            let (mut trovati, mut nota) = (vec![], String::new());
+            match servizi.CreateInstanceEnum(&BSTR::from(nome), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, None) {
+                Ok(tutti) => while trovati.len() < 16 {
+                    let (mut uno, mut n) = ([None], 0u32);
+                    let esito = tutti.Next(5000, &mut uno, &mut n);
+                    let Some(Valore::Testo(p)) = uno[0].as_ref().and_then(|o| prendi(o, "__RELPATH")) else {
+                        if esito.is_err() {
+                            nota = format!("{:#010x}", esito.0);
+                        }
+                        break;
+                    };
+                    trovati.push(p);
+                },
+                Err(e) => nota = errore(e),
             }
-            Ok(Self { servizi, nome: nome.into(), classe, percorso })
+            let percorso = BSTR::from(trovati.first().map_or(nome, String::as_str));
+            Ok(Self { servizi, nome: nome.into(), classe, percorso, trovati, nota })
         }
     }
-    /// I nomi dei parametri che il metodo vuole, come li dichiara questa scheda.
-    pub fn parametri(&self, metodo: &str) -> Result<Vec<String>, String> {
-        unsafe {
-            let Some(dentro) = self.entrata(metodo)? else { return Ok(vec![]) };
-            dentro.BeginEnumeration(WBEM_FLAG_NONSYSTEM_ONLY.0).map_err(errore)?;
-            let mut v = vec![];
-            loop {
-                let mut nome = BSTR::new();
-                if dentro.Next(0, &mut nome, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()).is_err() || nome.is_empty() {
-                    break;
-                }
-                v.push(nome.to_string());
-            }
-            let _ = dentro.EndEnumeration();
-            Ok(v)
+    /// Da qui in poi le chiamate vanno a questo oggetto.
+    pub fn usa(&mut self, percorso: &str) {
+        self.percorso = BSTR::from(percorso);
+    }
+    pub fn in_uso(&self) -> String {
+        self.percorso.to_string()
+    }
+    /// I parametri che il metodo vuole, come li dichiara questa scheda. Vero se sono testi.
+    pub fn parametri(&self, metodo: &str) -> Result<Vec<(String, bool)>, String> {
+        unsafe { elenco(self.entrata(metodo)?) }
+    }
+    /// Com'è fatto il metodo, da leggere: cosa vuole e cosa restituisce.
+    pub fn firma(&self, metodo: &str) -> String {
+        let (mut dentro, mut fuori) = (None, None);
+        if let Err(e) = unsafe { self.classe.GetMethod(&HSTRING::from(metodo), 0, &mut dentro, &mut fuori) } {
+            return format!("{metodo}: {}", errore(e));
         }
+        let scrivi = |o| unsafe { elenco(o) }.unwrap_or_default().into_iter().map(|(n, testo)| n + if testo { ":t" } else { ":n" }).collect::<Vec<_>>().join(", ");
+        format!("{metodo}({}) -> {}", scrivi(dentro), scrivi(fuori))
     }
     unsafe fn entrata(&self, metodo: &str) -> Result<Option<IWbemClassObject>, String> {
         let (mut dentro, mut fuori) = (None, None);
@@ -107,6 +121,23 @@ impl Classe {
     }
 }
 
+/// I campi di un gruppo di parametri, e quali sono testi.
+unsafe fn elenco(o: Option<IWbemClassObject>) -> Result<Vec<(String, bool)>, String> {
+    let Some(o) = o else { return Ok(vec![]) };
+    let mut v = vec![];
+    unsafe {
+        o.BeginEnumeration(WBEM_FLAG_NONSYSTEM_ONLY.0).map_err(errore)?;
+        loop {
+            let (mut nome, mut tipo) = (BSTR::new(), 0);
+            if o.Next(0, &mut nome, std::ptr::null_mut(), &mut tipo, std::ptr::null_mut()).is_err() || nome.is_empty() {
+                break;
+            }
+            v.push((nome.to_string(), tipo == CIM_STRING.0));
+        }
+        let _ = o.EndEnumeration();
+    }
+    Ok(v)
+}
 fn valore(v: &VARIANT) -> Option<Valore> {
     match v.vt() {
         VT_EMPTY | VT_NULL => None,
@@ -130,7 +161,13 @@ mod prove {
         let c = Classe::apri(r"root\cimv2", "StdRegProv").unwrap();
         let mut p = c.parametri("GetStringValue").unwrap();
         p.sort();
-        assert_eq!(p, ["hDefKey", "sSubKeyName", "sValueName"]);
+        assert_eq!(p, [("hDefKey", false), ("sSubKeyName", true), ("sValueName", true)].map(|(n, t)| (n.to_string(), t)));
+        assert!(c.firma("GetStringValue").contains("sValueName:t") && c.firma("GetStringValue").contains("-> ReturnValue:n"), "{}", c.firma("GetStringValue"));
+        // Gli oggetti veri della classe si trovano da sé, e si può scegliere a quale parlare.
+        let mut b = Classe::apri(r"root\cimv2", "Win32_BaseBoard").unwrap();
+        assert!(b.trovati[0].starts_with("Win32_BaseBoard.") && b.nota.is_empty() && b.in_uso() == b.trovati[0]);
+        b.usa("altro");
+        assert_eq!(b.in_uso(), "altro");
         let chiave = |nome: &str| [("hDefKey", Valore::Numero(0x8000_0002)), ("sSubKeyName", Valore::Testo(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion".into())), ("sValueName", Valore::Testo(nome.into()))];
         let r = c.chiama("GetStringValue", &chiave("SystemRoot")).unwrap();
         assert_eq!(r["ReturnValue"], Valore::Numero(0));
