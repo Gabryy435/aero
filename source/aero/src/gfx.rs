@@ -162,6 +162,7 @@ pub struct Tela {
     pub pronta: Option<std::time::Instant>,
     /// Quanti ritorni dello schermo aspetta ogni immagine: zero solo nelle misure.
     pub attesa: u32,
+    cronometro: Cronometro,
     pub d: ID2D1DeviceContext,
     dw: IDWriteFactory6,
     formati: HashMap<Stile, IDWriteTextFormat3>,
@@ -322,7 +323,7 @@ impl Tela {
             let ombra = d.CreateEffect(&CLSID_D2D1Shadow)?;
             ombra.SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &12f32.to_le_bytes())?;
             Ok(Self {
-                fissate: HashMap::new(), viste: HashMap::new(), giro: 0, versione: 0, senza_scorte: false, colori: Default::default(), factory, d3d, pronta: None, attesa: 1, d, dw, formati: HashMap::new(), testi: HashMap::new(), geometrie: HashMap::new(),
+                fissate: HashMap::new(), viste: HashMap::new(), giro: 0, versione: 0, senza_scorte: false, colori: Default::default(), factory, d3d, pronta: None, attesa: 1, cronometro: Default::default(), d, dw, formati: HashMap::new(), testi: HashMap::new(), geometrie: HashMap::new(),
                 pennello, tratto, tratto_icona, sfocatura, grado, canale, ombra, sposta, lente, orlo, tono: 0, mappe: HashMap::new(), fondo: None, fondo_vetro: None, disegno: None, foglio: None, staccata: false, zona: None, chiave_fondo: None, lastre: vec![], taglio: Default::default(), tonde: Default::default(), vecchia: None, sotto: 0., forma_petalo: Default::default(), grana: None, scritti: Default::default(), senza_testo: false, nascosta: false, foto: HashMap::new(), macchia: None, nero: false, senza: 0, immagine: Default::default(), chiara: false, riposo: 0., sfoca: 14., opaco: 0.4, deriva: 0., #[cfg(test)] disegno_dritto: false, scena: None, finale: None, schermo: None, catena: None,
                 pixel: (0, 0), scala: 1., vetro: true, software, muta: false, sopra: false,
             })
@@ -445,6 +446,7 @@ impl Tela {
         if self.muta {
             return;
         }
+        self.cronometro.parti(&self.d3d);
         self.scritti.borrow_mut().clear();
         unsafe {
             self.d.BeginDraw();
@@ -509,6 +511,7 @@ impl Tela {
     /// Quando si muove un pezzo solo della finestra si ridisegna quello: il resto è già giusto dall'ultima volta. Fra
     /// `apri_parti` e `chiudi_parti` ogni `parte` riparte dallo sfondo, dentro il suo riquadro e senza toccare fuori.
     pub fn apri_parti(&mut self) {
+        self.cronometro.parti(&self.d3d);
         (self.sopra, self.muta) = (false, false);
         if let Some((_, vale)) = &mut self.foglio {
             *vale = false;
@@ -655,6 +658,7 @@ impl Tela {
             if let Err(e) = self.d.EndDraw(None, None) {
                 return e.code() != D2DERR_RECREATE_TARGET && !self.persa();
             }
+            self.cronometro.ferma(&self.d3d);
             // Fin qui è lavoro; da qui in poi si aspetta lo schermo.
             self.pronta = Some(std::time::Instant::now());
             if let Some(c) = self.catena.as_ref().filter(|_| !self.nascosta) {
@@ -2331,6 +2335,10 @@ impl Tela {
     }
 
     /// Pixel dell'ultima immagine disegnata senza finestra, in BGRA.
+    /// Quanti millisecondi di lavoro ha chiesto alla scheda video una delle ultime immagini.
+    pub fn scheda_video(&self) -> f32 {
+        self.cronometro.ms
+    }
     /// Aspetta che la scheda video abbia davvero finito: senza, si misurerebbe solo quanto ci mette a ricevere gli ordini.
     #[cfg(test)]
     pub fn aspetta(&self) {
@@ -2435,6 +2443,62 @@ struct DisegnoMosso {
     passi: [f32; 2],
     forme: [ID2D1Bitmap1; 2],
     ora: ID2D1Bitmap1,
+}
+/// Quanto lavora la scheda video per un'immagine. Le domande si fanno adesso e si leggono una o due immagini dopo, quando la
+/// risposta c'è già: non si aspetta mai.
+#[derive(Default)]
+struct Cronometro {
+    giri: Vec<[ID3D11Query; 3]>,
+    ora: usize,
+    aperto: bool,
+    /// Quali giri aspettano ancora la risposta.
+    attesi: [bool; 3],
+    ms: f32,
+}
+impl Cronometro {
+    fn parti(&mut self, d3d: &ID3D11Device) {
+        unsafe {
+            let Ok(c) = d3d.GetImmediateContext() else { return };
+            if self.giri.is_empty() {
+                let fai = |q| { let mut r = None; d3d.CreateQuery(&D3D11_QUERY_DESC { Query: q, MiscFlags: 0 }, Some(&mut r)).ok().and(r) };
+                for _ in 0..3 {
+                    let (Some(a), Some(b), Some(z)) = (fai(D3D11_QUERY_TIMESTAMP_DISJOINT), fai(D3D11_QUERY_TIMESTAMP), fai(D3D11_QUERY_TIMESTAMP)) else { return };
+                    self.giri.push([a, b, z]);
+                }
+            }
+            if self.giri.len() < 3 || self.aperto {
+                return;
+            }
+            self.ora = (self.ora + 1) % 3;
+            if self.attesi[self.ora] {
+                let [tutto, da, a] = &self.giri[self.ora];
+                let (mut f, mut t) = (D3D11_QUERY_DATA_TIMESTAMP_DISJOINT::default(), [0u64; 2]);
+                let senza_aspettare = D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32;
+                let _ = c.GetData(tutto, Some((&raw mut f).cast()), size_of_val(&f) as u32, senza_aspettare);
+                let _ = c.GetData(da, Some((&raw mut t[0]).cast()), 8, senza_aspettare);
+                let _ = c.GetData(a, Some((&raw mut t[1]).cast()), 8, senza_aspettare);
+                if f.Frequency > 0 && !f.Disjoint.as_bool() && t[0] > 0 && t[1] > t[0] {
+                    self.ms = ((t[1] - t[0]) as f64 * 1000. / f.Frequency as f64) as f32;
+                }
+            }
+            let [tutto, da, _] = &self.giri[self.ora];
+            c.Begin(tutto);
+            c.End(da);
+            self.aperto = true;
+        }
+    }
+    fn ferma(&mut self, d3d: &ID3D11Device) {
+        if !std::mem::take(&mut self.aperto) {
+            return;
+        }
+        unsafe {
+            let Ok(c) = d3d.GetImmediateContext() else { return };
+            let [tutto, _, a] = &self.giri[self.ora];
+            c.End(a);
+            c.End(tutto);
+            self.attesi[self.ora] = true;
+        }
+    }
 }
 impl Tinta {
     /// Il colore pieno di un guscio colorato.

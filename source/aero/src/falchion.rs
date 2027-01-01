@@ -110,6 +110,63 @@ fn open_vendor(id: &str) -> Result<File, String> {
     Ok(file)
 }
 
+/// Fn in that map, then A, S, D, F, G and H: profiles 1 to 5 and the default one.
+const FN: (usize, u8) = (1, 0x80);
+const LETTERS: [(usize, u8); 6] = [(5, 0x10), (6, 0x20), (7, 0x40), (8, 0x80), (10, 0x01), (11, 0x02)];
+
+/// The profile asked for by this state of the keys: Fn and exactly one of the six letters. The other keys are not looked at.
+fn asked(report: &[u8]) -> Option<u8> {
+    let down = |(byte, mask): (usize, u8)| report.get(byte).is_some_and(|b| b & mask != 0);
+    let mut letters = (0..6).filter(|&i| down(LETTERS[i]));
+    let one = letters.next().filter(|_| down(FN))?;
+    letters.next().is_none().then_some(one as u8 + 1)
+}
+
+/// Waits for Fn and a letter for as long as `go` says so, and reports each press once. Nothing of what is typed is kept.
+pub fn listen_for_profiles(go: impl Fn() -> bool, mut pressed: impl FnMut(u8)) {
+    while go() {
+        let keys = connected_ids().ok().filter(|ids| ids.len() == 1).and_then(|ids| open_keys(&ids[0]).ok());
+        let Some((file, size)) = keys else {
+            std::thread::sleep(Duration::from_secs(2));
+            continue;
+        };
+        let (mut before, mut report) = (None, vec![0u8; size]);
+        while go() {
+            match hid::transfer(&file, &mut report, false, Instant::now() + Duration::from_secs(1)) {
+                Ok(_) => {
+                    let now = asked(&report);
+                    report.fill(0);
+                    if now != before && let Some(p) = now {
+                        pressed(p);
+                    }
+                    before = now;
+                }
+                // Nobody pressed anything.
+                Err(e) if e == "noAck" => {}
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+/// The channel that carries the state of every key, Fn included, as a bitmap. Windows never sees Fn, and this keyboard leaves
+/// the profile letters to the software on the PC.
+fn open_keys(id: &str) -> Result<(File, usize), String> {
+    let parent = node(id)?;
+    for name in instances("HID", r"HID\VID_0B05&PID_1A64&MI_02")? {
+        if node(&name).ok().and_then(parent_of).and_then(parent_of) != Some(parent) {
+            continue;
+        }
+        for path in hid::interface_paths(&name)? {
+            let Ok(file) = hid::open(&path) else { continue };
+            if let Some(c) = hid::caps(&file).filter(|c| c.page == 0xffc0 && c.input >= 12) {
+                return Ok((file, c.input));
+            }
+        }
+    }
+    Err("notExposed".into())
+}
+
 fn transfer(
     file: &File,
     report: &mut Report,
@@ -354,6 +411,94 @@ pub fn set_profile(id: &str, profile: u8) -> Result<Reading, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Read-only, on the vendor channel alone (never the keys typed): what the keyboard says by itself, and when its profile
+    /// changes. Meant to run while someone presses Fn and a letter.
+    #[test]
+    #[ignore]
+    fn live_listen_to_profile_changes() {
+        let seconds = std::env::var("AERO_SECONDI").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let id = connected_ids().unwrap().remove(0);
+        let start = Instant::now();
+        let listener = std::thread::spawn({
+            let id = id.clone();
+            move || {
+                let file = open_vendor(&id).unwrap();
+                let mut kinds: std::collections::BTreeMap<[u8; 3], (usize, Report)> = Default::default();
+                while start.elapsed().as_secs() < seconds {
+                    let mut r = [0; REPORT_SIZE];
+                    if transfer(&file, &mut r, false, Instant::now() + Duration::from_millis(300)).is_err() {
+                        continue;
+                    }
+                    let k = [r[0], r[1], r[2]];
+                    let known = matches!(k, [0, 0xc0, _] | [0, 0x12, 0]);
+                    let e = kinds.entry(k).or_insert((0, r));
+                    if !known || e.0 == 0 {
+                        println!("{:6.2}s report {:02X?}", start.elapsed().as_secs_f32(), &r[..16]);
+                    }
+                    e.0 += 1;
+                }
+                for (k, (n, _)) in kinds { println!("{k:02X?}: {n}"); }
+            }
+        });
+        let mut last = None;
+        let mut errors = 0;
+        while start.elapsed().as_secs() < seconds {
+            match probe(&id) {
+                Ok(e) => if last != Some((profile(), e)) {
+                    last = Some((profile(), e));
+                    println!("{:6.2}s profile {:?} effect {e:?}", start.elapsed().as_secs_f32(), profile());
+                },
+                Err(_) => errors += 1,
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        listener.join().unwrap();
+        println!("errors {errors}");
+    }
+
+    #[test]
+    fn fn_and_a_letter_ask_for_a_profile() {
+        let keys = |down: &[(usize, u8)]| { let mut r = [0u8; 22]; r[0] = 3; down.iter().for_each(|(b, m)| r[*b] |= m); asked(&r) };
+        for (i, l) in LETTERS.into_iter().enumerate() {
+            assert_eq!(keys(&[FN, l]), Some(i as u8 + 1));
+            assert_eq!(keys(&[l]), None, "typing the letter is only typing");
+        }
+        assert_eq!((keys(&[FN]), keys(&[]), keys(&[FN, LETTERS[0], LETTERS[1]])), (None, None, None));
+        // Another key held by mistake does not matter, and a short report is not read past its end.
+        assert_eq!((keys(&[FN, LETTERS[2], (14, 8)]), asked(&[3, 0x80])), (Some(3), None));
+    }
+
+    /// What Aero would do: prints only the profile asked for with Fn and a letter. Nothing is sent to the keyboard.
+    #[test]
+    #[ignore]
+    fn live_fn_letters() {
+        let seconds = std::env::var("AERO_SECONDI").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let start = Instant::now();
+        listen_for_profiles(|| start.elapsed().as_secs() < seconds, |p| println!("profile {p}"));
+    }
+
+    /// Where the six profile letters sit in the key map, learned while someone types normally. It prints each position once and
+    /// keeps nothing else: that channel carries every key, so no other key is looked at, printed or stored.
+    #[test]
+    #[ignore]
+    fn live_learn_letter_positions() {
+        #[link(name = "user32")]
+        unsafe extern "system" { fn GetAsyncKeyState(k: i32) -> i16; }
+        let seconds = std::env::var("AERO_SECONDI").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let (file, size) = open_keys(&connected_ids().unwrap().remove(0)).unwrap();
+        let (start, mut known) = (Instant::now(), [false; 6]);
+        while start.elapsed().as_secs() < seconds && known.contains(&false) {
+            let mut r = vec![0u8; size];
+            if hid::transfer(&file, &mut r, false, Instant::now() + Duration::from_millis(500)).is_err() { continue; }
+            std::thread::sleep(Duration::from_millis(12));
+            let down: Vec<usize> = (0..6).filter(|&i| unsafe { GetAsyncKeyState(i32::from(b"ASDFGH"[i])) } < 0).collect();
+            let bits: Vec<(usize, u8)> = r.iter().enumerate().skip(1).flat_map(|(b, v)| (0..8).filter(move |j| v >> j & 1 == 1).map(move |j| (b, 1 << j))).collect();
+            if let ([i], [(b, m)]) = (&down[..], &bits[..]) && !std::mem::replace(&mut known[*i], true) {
+                println!("{}: byte {b} mask {m:#04x}", char::from(b"ASDFGH"[*i]));
+            }
+        }
+    }
 
     /// Read-only: how long it takes to ask which profile is in use, and what it says.
     #[test]

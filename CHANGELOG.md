@@ -2,6 +2,21 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.5.0-beta
+
+**New**
+
+- When a new version is out, the Home page says so with an Update button. One click downloads it, installs it and restarts Aero
+
+**Better**
+
+- Aero looks for a new version every hour instead of once a day
+
+**Fixed**
+
+- Fn and A, S, D, F, G or H on the Falchion Ace now really change the profile. The keyboard leaves this to the software on the PC, and without Armoury Crate nobody did it. Aero reads Fn and those six letters from the service channel of the keyboard, and keeps nothing of what you type
+- The small previews of the effects, and the keyboard page, no longer stutter on fast screens: the pace now counts the work of the graphics card too, and stays the same while the mouse moves
+
 ## 1.4.0-beta
 
 **New**

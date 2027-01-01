@@ -53,7 +53,7 @@
 
 The files are not signed, so Windows may say "Windows protected your PC". Choose **More info**, then **Run anyway**. Each release lists the SHA-256 of its files.
 
-Aero looks for a new version once a day and installs it when you close it. It only takes files from this page whose SHA-256 matches. You can turn this off in Settings, General.
+Aero looks for a new version every hour, tells you on the Home page, and installs it when you close it or press Update. It only takes files from this page whose SHA-256 matches. You can turn this off in Settings, General.
 
 On first start you can bring along what you already had: speeds and polling rate from G HUB, lighting from Armoury Crate.
 
@@ -70,7 +70,7 @@ Windows 10 and 11, 64 bit. This is a beta, tested mostly on Windows 11 with a PR
 - Close G HUB while you use Aero: both write to the same mouse. Aero tells you when it is open, and can close it for you. Settings, General can also keep G HUB and Armoury Crate closed after a restart, and put everything back.
 - Macros and button actions need Aero running, also from the tray.
 - With Aero closed, the keyboard goes back to its own version of the effect.
-- For the effects that react to typing, and for macros, Aero asks Windows which keys and buttons are down. Key presses for the effects stay in memory for a few seconds and are never saved or sent.
+- For the effects that react to typing, and for macros, Aero asks Windows which keys and buttons are down. Key presses for the effects stay in memory for a few seconds and are never saved or sent. To change profile with Fn and a letter, Aero listens to the channel where the Falchion Ace reports its keys: it looks only at Fn and the six profile letters, and keeps nothing.
 - Remapping keyboard keys, the touch bar and firmware updates still need Armoury Crate.
 - The only thing Aero uses the Internet for is checking this page for updates. No account, no telemetry.
 

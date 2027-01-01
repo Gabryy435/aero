@@ -305,6 +305,22 @@ impl Luci {
                 }
             })
             .ok();
+        // Fn e una lettera: la tastiera lo dice al PC ma da sola non cambia profilo, lo faceva Armoury Crate. Ora tocca ad Aero.
+        if !sola_lettura {
+            let (c, s) = (Arc::downgrade(&coda), stato.clone());
+            let _ = std::thread::Builder::new().name("Aero Fn".into()).spawn(move || {
+                crate::falchion::listen_for_profiles(
+                    || c.upgrade().is_some_and(|c| !c.0.lock().unwrap().fine),
+                    |p| {
+                        let c_e = s.lock().unwrap().tastiera.is_some();
+                        if let Some(c) = c.upgrade().filter(|_| c_e) {
+                            c.0.lock().unwrap().altro = Some(Lavoro::Profilo(p));
+                            c.1.notify_one();
+                        }
+                    },
+                )
+            });
+        }
         Self { coda, interrompi, stato, segui, filo }
     }
 

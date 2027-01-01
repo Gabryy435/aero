@@ -435,7 +435,7 @@
  "vCursoriNota": "Picătura care urmează cursorul",
  "aggVersione": "Versiunea Aero",
  "aggAuto": "Actualizări automate",
- "aggAutoNota": "Caută o dată pe zi și instalează când închizi Aero",
+ "aggAutoNota": "Caută în fiecare oră și instalează când închizi Aero",
  "cercaAgg": "Caută actualizări",
  "aggCerco": "Caut…",
  "scarica": "Descarcă",
@@ -687,8 +687,8 @@
  "novita": "Noutăți",
  "novitaDi": "Noutăți în {n}",
  "continua": "Continuă",
- "nvScheda": "Placa de bază este în Home|Fiecare ventilator are curba lui: tragi trei puncte sau scrii grade și procente. Deocamdată doar plăci ASUS, iar Windows cere permisiunea",
- "nvFluida": "Animații mai fluide|Urmează ecranul tău, până la 180 de cadre pe secundă. Înainte se opreau la 60",
- "nvProfili": "Profilurile tastaturii cu Fn|Fn și A, S, D, F, G, H: lumina profilului revine imediat, și cu Aura Sync",
- "nvNovita": "Noutățile, o singură dată|După fiecare actualizare citești aici ce s-a schimbat. Le regăsești în Setări, General"
+ "nvProfili": "Fn și o literă schimbă cu adevărat profilul|A, S, D, F și G sunt profilurile 1-5, H cel implicit. Merge și cu fereastra închisă și cu Aura Sync",
+ "nuovaVersione": "Versiune nouă disponibilă: {n}",
+ "nvAnteprime": "Previzualizări constante|Efectele mici nu mai sacadează: ritmul ține cont și de placa video",
+ "nvAvviso": "Versiunile noi în Home|Apare un anunț cu butonul Actualizează: un clic și Aero repornește actualizat"
 }

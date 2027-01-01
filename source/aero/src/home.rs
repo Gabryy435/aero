@@ -43,7 +43,9 @@ impl App {
         let manca = tastiera && self.q.mouse.is_empty() && self.q.cercato && self.pref.layout.visibili("home").contains(&0);
         let passi = self.primi_passi();
         let guida = if passi.is_empty() { 0. } else { 68. + STACCO };
-        let riga = guida + if manca { 84. + STACCO } else { 0. };
+        let nuova = self.aggiornamento.nuova().map(|n| n.versione.clone());
+        let avviso = if nuova.is_some() { 68. + STACCO } else { 0. };
+        let riga = avviso + guida + if manca { 84. + STACCO } else { 0. };
         let spazio = r.a - testa - riga - STACCO * (n as f32 - 1.);
         let (basso, alto) = self.pref.layout.schede_home();
         let h = (spazio / n as f32).clamp(basso, alto);
@@ -66,6 +68,10 @@ impl App {
             let pulsanti = ui.larghezza_pulsante(t("modifica")) + ui.larghezza_pulsante(t("memoria")) + 60.;
             self.largo_quadro = self.largo_quadro.min(largo - 24. - self.largo_dati(scheda) - 24. - pulsanti - 12.).max(a.min(self.largo_quadro));
         }
+        if let Some(v) = nuova {
+            self.riga_nuova(ui, rett(x, y, largo, 68.), &v);
+            y += avviso;
+        }
         if guida > 0. {
             self.riga_guida(ui, rett(x, y, largo, 68.), &passi);
             y += guida;
@@ -80,7 +86,7 @@ impl App {
                 }
                 if manca {
                     self.riga_senza_mouse(ui, rett(x, y, largo, 84.));
-                    y += riga - guida;
+                    y += riga - guida - avviso;
                 }
             } else if chi == 2 {
                 if scheda_madre {
@@ -299,6 +305,44 @@ impl App {
         if v.iter().all(|p| p.1) { vec![] } else { v }
     }
     /// Una riga sola: si impara facendo. Ogni passo porta dove si fa e prende la spunta quando è fatto davvero.
+    /// È uscita una versione nuova: la riga intera è il tasto. Un clic scarica, installa e riavvia.
+    fn riga_nuova(&mut self, ui: &mut Ui, r: Rett, versione: &str) {
+        use crate::aggiorna::{Lavoro, Stato};
+        let tema = ui.tema;
+        let k = id("versione nuova");
+        let in_corso = self.aggiorna_subito;
+        let titolo = crate::lingue::con("nuovaVersione", versione);
+        let e = ui.tocca(k, r, Ruolo::Pulsante, &format!("{titolo}. {}", t("aggiornaDa")), Extra { spento: in_corso, ..Default::default() });
+        let caldo = ui.anima(k ^ 1, f32::from(e.sopra), 120.);
+        let (giu, _) = ui.molla(k ^ 2, f32::from(ui.s.attivo == Some(k)), 520., 26.);
+        ui.t.lastra(r, TONDO, &tema);
+        ui.t.riempi(r, TONDO, tema.accento.alfa(0.08 + 0.05 * caldo));
+        ui.t.bordo(r, TONDO, 1., tema.accento.alfa(0.45 + 0.25 * caldo));
+        ui.t.icona(Icona::Attenzione, r.x + 24., r.cy() - 10., tema.accento);
+        let testo = match &self.aggiornamento {
+            Stato::Scarica(_, p) if in_corso => format!("{p}%"),
+            _ => t("aggiornaDa").to_string(),
+        };
+        let lp = ui.larghezza_pulsante(&testo).max(ui.larghezza_pulsante(t("aggiornaDa")));
+        let b = rett(r.destra() - 24. - lp, r.cy() - 20., lp, 40.).stringi(1.6 * giu);
+        ui.t.riempi(b, b.a / 2., tema.accento.alfa(if in_corso { 0.45 } else { 1. }));
+        ui.t.testo(&testo, b.cx(), b.cy() - 10., Stile::Testo, tema.su_accento, Allinea::Centro);
+        let p = ui.t.impagina(&titolo, Stile::Titolo, Some(b.x - 20. - (r.x + 56.)), 1);
+        ui.t.disegna(&p, r.x + 56., r.cy() - 11., tema.testo);
+        ui.s.nodi.last_mut().unwrap().tagliato = p.tagliato;
+        ui.anello(k, r, TONDO);
+        if e.clic {
+            match &self.aggiornamento {
+                Stato::Pronta(_) => self.effetti.push(crate::app::Effetto::Aggiorna(Lavoro::Riavvia)),
+                Stato::Disponibile(n) => {
+                    self.effetti.push(crate::app::Effetto::Aggiorna(Lavoro::Scarica(n.clone())));
+                    self.aggiorna_subito = true;
+                }
+                // Sta già scaricando da sola: appena finisce si riavvia.
+                _ => self.aggiorna_subito = true,
+            }
+        }
+    }
     fn riga_guida(&mut self, ui: &mut Ui, r: Rett, passi: &[(&'static str, bool, Sezione)]) {
         let tema = ui.tema;
         ui.t.lastra(r, TONDO, &tema);

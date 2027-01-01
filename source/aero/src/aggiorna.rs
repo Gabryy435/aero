@@ -77,6 +77,23 @@ impl Stato {
             _ => (t("cercaAgg").into(), Some(Lavoro::Cerca(false))),
         }
     }
+    /// La versione nuova di cui si sa già qualcosa.
+    pub fn nuova(&self) -> Option<&Nuova> {
+        match self {
+            Self::Disponibile(n) | Self::Scarica(n, _) | Self::Pronta(n) => Some(n),
+            _ => None,
+        }
+    }
+    /// Solo nelle prove.
+    #[cfg(test)]
+    pub fn finta(quale: u8) -> Self {
+        let n = Nuova { versione: "Beta 9.0".into(), pezzi: vec![] };
+        match quale {
+            0 => Self::Disponibile(n),
+            1 => Self::Scarica(n, 40),
+            _ => Self::Pronta(n),
+        }
+    }
     pub fn occupato(&self) -> bool {
         matches!(self, Self::Cerca | Self::Scarica(..))
     }

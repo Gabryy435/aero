@@ -435,7 +435,7 @@
  "vCursoriNota": "La goutte qui suit le pointeur",
  "aggVersione": "Version d’Aero",
  "aggAuto": "Mises à jour automatiques",
- "aggAutoNota": "Cherche une fois par jour et installe à la fermeture d’Aero",
+ "aggAutoNota": "Cherche toutes les heures et installe à la fermeture d’Aero",
  "cercaAgg": "Rechercher",
  "aggCerco": "Recherche…",
  "scarica": "Télécharger",
@@ -687,8 +687,8 @@
  "novita": "Nouveautés",
  "novitaDi": "Nouveautés de la {n}",
  "continua": "Continuer",
- "nvScheda": "La carte mère est sur l'accueil|Chaque ventilateur a sa courbe : faites glisser trois points ou tapez degrés et pourcentage. Cartes ASUS seulement, et Windows demande la permission",
- "nvFluida": "Animations plus fluides|Elles suivent votre écran, jusqu’à 180 images par seconde. Avant elles s’arrêtaient à 60",
- "nvProfili": "Profils du clavier avec Fn|Fn et A, S, D, F, G, H : l'éclairage du profil revient aussitôt, même avec Aura Sync",
- "nvNovita": "Les nouveautés, une seule fois|Après chaque mise à jour, lisez ici ce qui a changé. À retrouver dans Paramètres, Général"
+ "nvProfili": "Fn et une lettre changent vraiment de profil|A, S, D, F et G sont les profils 1 à 5, H celui par défaut. Même fenêtre fermée et avec Aura Sync",
+ "nuovaVersione": "Nouvelle version disponible : {n}",
+ "nvAnteprime": "Aperçus réguliers|Les petits effets ne saccadent plus : le rythme tient compte aussi de la carte graphique",
+ "nvAvviso": "Les nouvelles versions sur l'accueil|Un avis apparaît avec le bouton Mettre à jour : un clic et Aero redémarre à jour"
 }

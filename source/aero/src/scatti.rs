@@ -145,6 +145,12 @@ impl Banco {
         self.t.muta = self.solo_misure;
         self.passata(Evento::Nessuno);
     }
+    /// Un'immagine intera in questo istante, senza eventi.
+    #[cfg(test)]
+    pub fn passata_intera(&mut self) {
+        self.t.muta = false;
+        self.passata(Evento::Nessuno);
+    }
     fn passata(&mut self, e: Evento) {
         let mut tema = if self.contrasto { contrasto_di_prova() } else if self.app.pref.edition == "Custom" { self.app.pref.edizione("Custom", TEMI[self.tema].scuro) } else { TEMI[self.tema] };
         if !self.contrasto && self.app.pref.edition == tema.edizione {
@@ -1289,6 +1295,29 @@ mod prove {
     fn guarda_le_scene() {
         let quali = std::env::var("AERO_SOLO").unwrap();
         esegui(Path::new("target/solo"), Some(&quali));
+    }
+
+    /// L'avviso della Home: un clic solo, a qualunque punto sia lo scaricamento.
+    #[test]
+    fn un_clic_sull_avviso_aggiorna() {
+        use crate::aggiorna::{Lavoro, Stato};
+        let mut b = Banco::nuovo(1240., 780., 1.);
+        b.app.sezione = Sezione::Home;
+        b.posa();
+        assert!(b.s.nodo(id("versione nuova")).is_none(), "senza una versione nuova non c'è");
+        for (quale, subito) in [(0u8, true), (1, true), (2, false)] {
+            b.app.aggiornamento = Stato::finta(quale);
+            b.app.aggiorna_subito = false;
+            b.app.effetti.clear();
+            b.clic(id("versione nuova"));
+            assert_eq!(b.app.aggiorna_subito, subito);
+            let chiesto: Vec<_> = b.app.effetti.iter().filter_map(|e| if let Effetto::Aggiorna(l) = e { Some(l.clone()) } else { None }).collect();
+            match quale {
+                0 => assert!(matches!(chiesto[..], [Lavoro::Scarica(_)])),
+                1 => assert!(chiesto.is_empty(), "sta già scaricando"),
+                _ => assert!(matches!(chiesto[..], [Lavoro::Riavvia])),
+            }
+        }
     }
 
     /// Le novità si vedono una volta: chiuse, la versione resta scritta e sotto si torna a lavorare.
@@ -2982,6 +3011,97 @@ mod prove {
         }
     }
 
+    /// Come nella finestra vera: la tastiera si muove, il mouse passa, si clicca, si cambia scheda. Ogni immagine rifatta a pezzi
+    /// deve essere uguale a quella rifatta per intero nello stesso istante.
+    #[test]
+    fn le_anteprime_non_lasciano_resti() {
+        let _turno = Turno::prendi();
+        let mut guai = vec![];
+        for (edizione, tutto_vetro, scala) in [("Oled", false, 1.3333f32), ("Emerald", true, 1.25), ("Oled", true, 1.)] {
+            let (l, a) = (1920. / scala, 1009. / scala);
+            let mut b = Banco::nuovo(l, a, scala);
+            b.tema = TEMI.iter().position(|t| t.edizione == edizione && t.scuro).unwrap();
+            b.app.pref.edition = edizione.into();
+            b.app.pref.backgrounds.insert("Oled".into(), "Crystals".into());
+            b.app.pref.backgrounds.insert("Emerald".into(), "Waves".into());
+            (b.app.pref.glass_blur, b.app.pref.glass_opacity, b.app.pref.glass_tone) = (0, 100, "dark".into());
+            b.app.pref.moving_background = false;
+            if !tutto_vetro {
+                b.app.pref.glass_off = ["vBarra", "vPannelli", "vMenu"].map(String::from).into();
+            }
+            b.app.luci.tastiera = Some(super::tastiera_di_prova());
+            b.app.sezione = Sezione::Tastiera;
+            b.app.adotta_luci();
+            (b.app.quadro_luci.effetto, b.app.quadro_luci.luce, b.app.quadro_luci.toccata) = (9, 100, true);
+            b.posa();
+            b.posa();
+            let mut seme = 7u32;
+            let mut caso = move |n: u32| { seme = seme.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seme >> 16) % n };
+            for giro in 0..60 {
+                match giro % 6 {
+                    1 | 3 => { let (x, y) = (caso(l as u32) as f32, caso(a as u32) as f32); b.punta(x, y); }
+                    4 => { let k = idn("effetto", caso(10) as usize); if let Some(r) = b.s.nodo(k).map(|n| n.r) { b.punta(r.cx(), r.cy()); b.evento(Evento::Giu(1, false)); b.evento(Evento::Su(1)); } }
+                    5 if giro % 12 == 11 => { b.app.scheda_t = caso(2) as usize; }
+                    _ => {}
+                }
+                for _ in 0..40 {
+                    b.s.ora += 1000. / 60.;
+                    b.s.in_moto = false;
+                    b.passata_intera();
+                    if !b.s.in_moto { break; }
+                }
+                for _ in 0..3 {
+                    b.s.ora += 1000. / 60.;
+                    if b.app.leggero(&mut b.t, &mut b.s, true) != Some(true) { break; }
+                    let solo = b.t.pixel().unwrap().2;
+                    b.passata_intera();
+                    let tutto = b.t.pixel().unwrap().2;
+                    let largo = 1920usize;
+                    let q = solo.iter().zip(&tutto).enumerate().filter(|(_, (a, b))| a.abs_diff(**b) > 6).fold((9999usize, 9999usize, 0usize, 0usize, 0u32, 0u8), |q, (i, (a, b))| { let (x, y) = (i / 4 % largo, i / 4 / largo); (q.0.min(x), q.1.min(y), q.2.max(x), q.3.max(y), q.4 + 1, q.5.max(a.abs_diff(*b))) });
+                    if q.4 > 40 {
+                        guai.push(format!("{edizione} vetro {tutto_vetro}, giro {giro}, effetto {}: {} valori diversi fino a {}, in {:?}", b.app.quadro_luci.effetto, q.4, q.5, (q.0, q.1, q.2, q.3)));
+                    }
+                }
+            }
+        }
+        assert!(guai.is_empty(), "{} immagini sbagliate\n{}", guai.len(), guai[..guai.len().min(25)].join("\n"));
+    }
+    /// Quanto costa il solo giro delle anteprime, quello che la finestra rifà di continuo.
+    #[test]
+    #[ignore = "misura, non verifica"]
+    fn peso_delle_anteprime() {
+        let _turno = Turno::prendi();
+        for sezione in [Sezione::Tastiera, Sezione::Home] {
+            for effetto in [0usize, 9, 4] {
+                let mut b = Banco::nuovo(1440., 757., 1.3333);
+                b.tema = TEMI.iter().position(|t| t.edizione == "Oled" && t.scuro).unwrap();
+                b.app.pref.edition = "Oled".into();
+                b.app.luci.tastiera = Some(super::tastiera_di_prova());
+                b.app.sezione = sezione;
+                b.app.adotta_luci();
+                (b.app.quadro_luci.effetto, b.app.quadro_luci.luce, b.app.quadro_luci.toccata) = (effetto, 100, true);
+                b.posa();
+                b.posa();
+                b.t.aspetta();
+                let misura = |b: &mut Banco, intera: bool| {
+                    let (mut cpu, mut tutto) = (vec![], vec![]);
+                    for _ in 0..80 {
+                        b.s.ora += 1000. / 180.;
+                        let t = std::time::Instant::now();
+                        if intera { b.passata_intera() } else { b.app.leggero(&mut b.t, &mut b.s, true); }
+                        cpu.push(t.elapsed().as_secs_f64() * 1000.);
+                        b.t.aspetta();
+                        tutto.push(t.elapsed().as_secs_f64() * 1000.);
+                    }
+                    cpu.sort_by(f64::total_cmp);
+                    tutto.sort_by(f64::total_cmp);
+                    format!("processore {:.1}/{:.1}, con la scheda video {:.1}/{:.1}", cpu[40], cpu[72], tutto[40], tutto[72])
+                };
+                let (solo, intera) = (misura(&mut b, false), misura(&mut b, true));
+                println!("{sezione:?} effetto {effetto}: a pezzi {solo} | intera {intera}");
+            }
+        }
+    }
     /// Quanto costa ogni immagine di un'animazione vera, a tutto schermo e con le impostazioni più pesanti: su uno schermo
     /// da 180 Hz ce ne stanno 5,5 millisecondi. Ogni immagine aspetta che la scheda video abbia finito.
     #[test]
@@ -4352,6 +4472,16 @@ pub fn scene(l: f32, a: f32, quali: &[&str], mut fare: impl FnMut(&'static str, 
         b.app.armoury.0 = true;
     });
     con("novita", &|b| b.app.novita = true);
+    #[cfg(test)]
+    for (n, quale) in [("home-aggiorna", 2), ("home-aggiorna-scarica", 1)] {
+        con(n, &|b| {
+            b.app.sezione = Sezione::Home;
+            b.app.aggiornamento = crate::aggiorna::Stato::finta(quale);
+            b.app.aggiorna_subito = quale == 1;
+            b.app.luci.tastiera = Some(tastiera_di_prova());
+            b.app.adotta_luci();
+        });
+    }
     con("benvenuto", &|b| {
         b.app.benvenuto = true;
         b.app.sorgenti = Some((true, false));

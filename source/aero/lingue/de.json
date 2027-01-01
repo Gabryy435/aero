@@ -435,7 +435,7 @@
  "vCursoriNota": "Der Tropfen, der dem Zeiger folgt",
  "aggVersione": "Aero-Version",
  "aggAuto": "Automatische Updates",
- "aggAutoNota": "Sucht einmal täglich und installiert beim Schließen von Aero",
+ "aggAutoNota": "Sucht jede Stunde und installiert beim Schließen von Aero",
  "cercaAgg": "Nach Updates suchen",
  "aggCerco": "Suche…",
  "scarica": "Herunterladen",
@@ -687,8 +687,8 @@
  "novita": "Neuheiten",
  "novitaDi": "Neu in der {n}",
  "continua": "Weiter",
- "nvScheda": "Das Mainboard ist auf der Startseite|Jeder Lüfter hat seine Kurve: drei Punkte ziehen oder Grad und Prozent eingeben. Vorerst nur ASUS, und Windows fragt nach Erlaubnis",
- "nvFluida": "Flüssigere Animationen|Sie folgen deinem Bildschirm, bis zu 180 Bilder pro Sekunde. Vorher war bei 60 Schluss",
- "nvProfili": "Tastaturprofile mit Fn|Fn und A, S, D, F, G, H: das Licht des Profils ist sofort da, auch mit Aura Sync",
- "nvNovita": "Neuheiten, nur einmal|Nach jedem Update liest du hier, was sich geändert hat. Du findest es in Einstellungen, Allgemein"
+ "nvProfili": "Fn und ein Buchstabe wechseln jetzt wirklich das Profil|A, S, D, F und G sind die Profile 1 bis 5, H ist das Standardprofil. Auch bei geschlossenem Fenster und mit Aura Sync",
+ "nuovaVersione": "Neue Version verfügbar: {n}",
+ "nvAnteprime": "Gleichmäßige Vorschauen|Die kleinen Effekte ruckeln nicht mehr: das Tempo berücksichtigt jetzt auch die Grafikkarte",
+ "nvAvviso": "Neue Versionen auf der Startseite|Ein Hinweis mit der Taste Aktualisieren: ein Klick, und Aero startet aktualisiert neu"
 }

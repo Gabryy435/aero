@@ -78,11 +78,12 @@ struct Finestra {
     finti_hz: Option<u32>,
     costo: f32,
     ogni: u32,
+    /// Gli stessi due numeri per le sole anteprime in movimento.
+    lieve: (f32, u32),
     /// Solo nelle prove: quando è uscita ogni immagine, a che passo dello schermo, quanto è costata, e se era in movimento.
     tempi: Option<(PathBuf, Vec<(f64, u32, f64, bool)>)>,
     /// Immagini al secondo dello schermo, e quante volte si è rifatta la sola tastiera.
     hz: u32,
-    giri: u32,
     /// Misura e numero di pagine già preparate.
     scaldate: ((u32, u32), usize),
     s: Stato,
@@ -223,7 +224,7 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
         let nascosta = a.all_accesso && pref.start_minimized && !a.verticale && a.foto.is_none();
         let nel_vassoio = nascosta && pref.minimize_tray;
         let mut f = Finestra {
-            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), finti_hz: a.finti_hz, costo: 2., ogni: 1, tempi: a.tempi, hz: 60, giri: 0, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app.novita = !nuovo && !(a.separata || a.verticale || a.sola_lettura) && app.pref.seen_version != crate::novita::DI; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, ventole: Default::default(), isolata: a.separata || a.verticale || a.sola_lettura,
+            hwnd, tela: None, muove: false, metronomo: crate::metronomo::Metronomo::nuovo(), finti_hz: a.finti_hz, costo: 2., ogni: 1, lieve: (4., 2), tempi: a.tempi, hz: 60, scaldate: ((0, 0), 0), s: Stato::default(), app: { let mut app = App::nuova(a.dati.clone(), pref); app.benvenuto = nuovo; app.novita = !nuovo && !(a.separata || a.verticale || a.sola_lettura) && app.pref.seen_version != crate::novita::DI; app }, mouse, luci, misure, aggiorna: Default::default(), prossimo_controllo: crate::luci::orologio() * 1000. + 20_000., riavvia: false, macro_: None, prova: None, dati: a.dati, ventole: Default::default(), isolata: a.separata || a.verticale || a.sola_lettura,
             chiude: false, vassoio: false, segue: false, mosso: false, rotella: None, foglio_da: 0., a_zone: false, zone: Default::default(), in_ritmo: false, testo: sistema::testo_di_windows(), surrogato: 0, lettori: Some(lettori), richieste, annunci: vec![], contrasto: None, foto: a.foto,
         };
         if !f.isolata {
@@ -302,15 +303,15 @@ pub fn apri(a: Avvio) -> Result<i32, String> {
 fn al_secondo(hz: u32, quante: f32) -> u32 {
     ((hz as f32 / quante).round() as u32).max(1)
 }
-/// Ogni quanti passi dello schermo fare un'immagine di un'animazione. Tutti, finché il lavoro occupa al massimo due terzi del
-/// tempo; se no uno ogni due, e così via, mai sotto le 60 al secondo. Per tornare più svelti serve un po' di margine: un
+/// Ogni quanti passi dello schermo fare un'immagine di un'animazione. Tutti, finché il lavoro del processore e della scheda
+/// video insieme occupa al massimo quattro quinti del tempo; se no uno ogni due, e così via, mai sotto le 60 al secondo. Per tornare più svelti serve un po' di margine: un
 /// ritmo che va e viene si vede più di uno lento.
 fn passi_per_immagine(hz: u32, costo: f32, ora: u32) -> u32 {
     let passo = 1000. / hz.max(30) as f32;
     // Oltre le 180 al secondo l'occhio non guadagna niente.
     let (pochi, tanti) = (al_secondo(hz, 180.), al_secondo(hz, 60.));
     let serve = |quota: f32| (pochi..=tanti).find(|n| costo <= passo * *n as f32 * quota).unwrap_or(tanti);
-    let (largo, stretto) = (serve(0.66), serve(0.5));
+    let (largo, stretto) = (serve(0.8), serve(0.62));
     if largo > ora { largo } else { ora.min(stretto).clamp(pochi, tanti) }
 }
 fn a_tempo(prima: f64, vera: f64, passo: f64) -> f64 {
@@ -579,9 +580,9 @@ impl Finestra {
         if self.s.ridisegna || self.a_zone && !self.s.in_moto {
             self.s.muove_tutto();
         }
-        if let Some(p) = self.tela.as_ref().and_then(|t| t.pronta) {
+        if let Some((p, video)) = self.tela.as_ref().and_then(|t| Some((t.pronta?, t.scheda_video()))) {
             // Una pagina che si apre per la prima volta costa molto più delle immagini che seguono: conta poco.
-            let c = (p.saturating_duration_since(partenza).as_secs_f32() * 1000.).min(12.);
+            let c = (p.saturating_duration_since(partenza).as_secs_f32() * 1000. + video).min(14.);
             self.costo += (c - self.costo) * 0.15;
             self.ogni = passi_per_immagine(self.hz, self.costo, self.ogni);
         }
@@ -643,7 +644,14 @@ impl Finestra {
     /// le immagini al secondo sono tante. Un'animazione o una mano che trascina vedono ogni passo, se il PC ci sta dentro
     /// comodo; lo sfondo e la tastiera, che si muovono sempre, vanno a 60.
     fn battito(&self) -> u32 {
-        if self.s.in_moto || self.mosso || self.s.attivo.is_some() || self.rotella.is_some() { self.ogni } else { al_secondo(self.hz, 60.) }
+        if self.s.in_moto || self.s.attivo.is_some() || self.rotella.is_some() {
+            return self.ogni;
+        }
+        // Con le anteprime in movimento il passo resta uno, anche se il mouse si sposta: cambiarlo di continuo si vede come uno scatto.
+        if self.app.anima_pagina {
+            return self.ogni.max(self.lieve.1).max(al_secondo(self.hz, 90.));
+        }
+        if self.mosso { self.ogni } else { al_secondo(self.hz, 60.) }
     }
     /// L'istante di questa immagine. In movimento cade sempre su un passo intero dello schermo: chi disegna può partire un
     /// millisecondo prima o dopo, ma ciò che si muove avanza ogni volta della stessa misura.
@@ -662,8 +670,18 @@ impl Finestra {
         if self.tela.is_none() { return true }
         self.batti();
         let Some(t) = &mut self.tela else { return true };
-        self.giri = self.giri.wrapping_add(1);
-        self.app.leggero(t, &mut self.s, true).unwrap_or(false)
+        let inizio = std::time::Instant::now();
+        t.pronta = None;
+        let fatto = self.app.leggero(t, &mut self.s, true).unwrap_or(false);
+        if let Some(p) = t.pronta.filter(|_| fatto) {
+            let c = (p.saturating_duration_since(inizio).as_secs_f32() * 1000. + t.scheda_video()).min(14.);
+            self.lieve.0 += (c - self.lieve.0) * 0.15;
+            self.lieve.1 = passi_per_immagine(self.hz, self.lieve.0, self.lieve.1);
+            if let Some((_, v)) = &mut self.tempi {
+                v.push((crate::luci::orologio() * 1000., self.metronomo.as_ref().map_or(0, |m| m.passi()), f64::from(c), false));
+            }
+        }
+        fatto
     }
     /// Quante immagini al secondo mostra lo schermo su cui sta la finestra.
     fn leggi_hz(&mut self) {
@@ -758,13 +776,13 @@ impl Finestra {
         unsafe { SetCursor(LoadCursorW(None, c).ok()) };
     }
 
-    /// Una volta al giorno, e solo se lo si vuole, guarda se è uscita una versione nuova.
+    /// Ogni ora, e solo se lo si vuole, guarda se è uscita una versione nuova. Trovata una, non c'è altro da cercare.
     fn controlla_aggiornamenti(&mut self) {
         let ora = crate::luci::orologio() * 1000.;
-        if self.isolata || !self.app.pref.auto_update || ora < self.prossimo_controllo {
+        if self.isolata || !self.app.pref.auto_update || ora < self.prossimo_controllo || self.app.aggiornamento.nuova().is_some() {
             return;
         }
-        self.prossimo_controllo = ora + 24. * 3_600_000.;
+        self.prossimo_controllo = ora + 3_600_000.;
         self.aggiorna_aero(crate::aggiorna::Lavoro::Cerca(true));
     }
     fn aggiorna_aero(&mut self, l: crate::aggiorna::Lavoro) {
@@ -791,6 +809,14 @@ impl Finestra {
                 self.app.avvisa(crate::luci::orologio() * 1000., &crate::lingue::con("aggPronta", &n.versione), false);
             }
             self.app.aggiornamento = agg;
+            // Premuto "Aggiorna" mentre stava ancora scaricando: appena è pronta si riavvia, senza un secondo clic.
+            if matches!(self.app.aggiornamento, crate::aggiorna::Stato::Errore(_)) {
+                self.app.aggiorna_subito = false;
+            }
+            if self.app.aggiorna_subito && matches!(self.app.aggiornamento, crate::aggiorna::Stato::Pronta(_)) {
+                self.app.aggiorna_subito = false;
+                self.app.effetti.push(Effetto::Aggiorna(crate::aggiorna::Lavoro::Riavvia));
+            }
         }
         let luci = self.luci.stato.lock().unwrap().clone();
         let attesa = matches!(self.app.luci.in_corso, Some(Lavoro::Imposta { .. })) && luci.in_corso.is_none() && luci == self.app.luci;
@@ -1595,6 +1621,7 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
             }
             NOVITA => {
                 con(|f| f.novita());
+                esegui_effetti();
                 return zero;
             }
             BLOCCATO => {
@@ -1742,11 +1769,11 @@ mod prove {
     fn il_ritmo_segue_lo_schermo_e_il_lavoro() {
         use super::passi_per_immagine as p;
         // A 180 Hz: leggera a ogni passo, media a 90 al secondo, pesante a 60 e mai meno.
-        assert_eq!([2., 3.5, 5., 9., 40.].map(|c| p(179, c, 1)), [1, 1, 2, 3, 3]);
+        assert_eq!([2., 4.4, 6., 10., 40.].map(|c| p(179, c, 1)), [1, 1, 2, 3, 3]);
         assert_eq!([60, 75, 120, 144, 165, 240, 360].map(|hz| p(hz, 1., 1)), [1, 1, 1, 1, 1, 1, 2]);
         assert_eq!(p(60, 30., 1), 1);
         // Al confine non va avanti e indietro: sale solo con margine.
-        assert_eq!((p(179, 3.2, 2), p(179, 2.7, 2), p(179, 3.2, 1)), (2, 1, 1));
+        assert_eq!((p(179, 4., 2), p(179, 3.3, 2), p(179, 4., 1)), (2, 1, 1));
     }
     /// Anche se il disegno parte un po' prima o un po' dopo, ciò che si muove avanza di passi uguali e non resta indietro.
     #[test]

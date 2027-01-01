@@ -435,7 +435,7 @@
  "vCursoriNota": "The drop that follows the pointer",
  "aggVersione": "Aero version",
  "aggAuto": "Automatic updates",
- "aggAutoNota": "Checks once a day and installs when you close Aero",
+ "aggAutoNota": "Checks every hour and installs when you close Aero",
  "cercaAgg": "Check for updates",
  "aggCerco": "Checking…",
  "scarica": "Download",
@@ -687,8 +687,8 @@
  "novita": "What's new",
  "novitaDi": "What's new in {n}",
  "continua": "Continue",
- "nvScheda": "The motherboard is on the Home page|Each fan has its own curve: drag three points or type degrees and percent. ASUS boards only for now, and Windows asks for permission",
- "nvFluida": "Smoother animations|They follow your screen, up to 180 frames per second. They used to stop at 60",
- "nvProfili": "Keyboard profiles with Fn|Fn and A, S, D, F, G, H: the lighting of the profile is back at once, with Aura Sync too",
- "nvNovita": "What's new, only once|After each update you read here what changed. Find it again in Settings, General"
+ "nvProfili": "Fn and a letter really change profile|A, S, D, F and G are profiles 1 to 5, H is the default one. It works with the window closed and with Aura Sync too",
+ "nuovaVersione": "New version available: {n}",
+ "nvAnteprime": "Steady previews|The small effects no longer stutter: the pace now counts the graphics card too",
+ "nvAvviso": "New versions on the Home page|A notice appears with an Update button: one click and Aero restarts updated"
 }

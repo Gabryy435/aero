@@ -435,7 +435,7 @@
  "vCursoriNota": "La goccia che segue il puntatore",
  "aggVersione": "Versione di Aero",
  "aggAuto": "Aggiornamenti automatici",
- "aggAutoNota": "Cerca una volta al giorno e installa quando chiudi Aero",
+ "aggAutoNota": "Cerca ogni ora e installa quando chiudi Aero",
  "cercaAgg": "Cerca aggiornamenti",
  "aggCerco": "Cerco…",
  "scarica": "Scarica",
@@ -687,8 +687,8 @@
  "novita": "Novità",
  "novitaDi": "Novità della {n}",
  "continua": "Continua",
- "nvScheda": "La scheda madre è nella Home|Ogni ventola ha la sua curva: trascini tre punti o scrivi gradi e percentuale. Per ora solo schede ASUS, e Windows ti chiede il permesso",
- "nvFluida": "Animazioni più fluide|Seguono il tuo schermo, fino a 180 immagini al secondo. Prima si fermavano a 60",
- "nvProfili": "Profili della tastiera con Fn|Fn e A, S, D, F, G, H: la luce del profilo torna subito, anche con Aura Sync",
- "nvNovita": "Le novità, una volta sola|Dopo ogni aggiornamento leggi qui che cosa è cambiato. Le ritrovi in Impostazioni, Generali"
+ "nvProfili": "Fn e una lettera cambiano davvero profilo|A, S, D, F e G sono i profili da 1 a 5, H quello predefinito. Funziona anche a finestra chiusa e con Aura Sync",
+ "nuovaVersione": "Nuova versione disponibile: {n}",
+ "nvAnteprime": "Anteprime regolari|Gli effetti in miniatura non vanno più a singhiozzo: il ritmo tiene conto anche della scheda video",
+ "nvAvviso": "Le versioni nuove nella Home|Appare un avviso con il tasto Aggiorna: un clic e Aero si riavvia aggiornata"
 }
