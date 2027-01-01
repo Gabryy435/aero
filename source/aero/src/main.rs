@@ -40,6 +40,7 @@ mod motore;
 mod mouse;
 mod novita;
 mod pannello;
+mod permessi;
 mod scheda_madre;
 mod ventole;
 mod wmi;
@@ -61,19 +62,26 @@ fn main() {
     if ha(ingresso::GUARDIA) {
         return ingresso::fai_la_guardia();
     }
-    // Riavviata da Windows coi permessi di amministratore, solo per chiudere un programma e uscire.
-    if let Some(p) = dopo("--chiudi").and_then(|p| sistema::Programma::da(&p.to_string_lossy())) {
-        std::process::exit(sistema::chiudi_da_amministratore(p));
+    // La copia coi permessi: fa una cosa dell'elenco e nient'altro, qualunque riga arrivi.
+    if args.get(1).is_some_and(|a| a == permessi::CHIAVE) {
+        std::process::exit(permessi::servi(&args[2..]));
     }
-    if let Some(n) = dopo("--ventole") {
-        std::process::exit(ventole::servi(&n.to_string_lossy()));
+    // Riavviata da Windows coi permessi di amministratore, per una cosa sola.
+    if let Some(u) = dopo("--permessi-si") {
+        std::process::exit(permessi::dai(&u.to_string_lossy()));
     }
-    for (come, si) in [("--blocca", true), ("--sblocca", false)] {
-        if let Some(p) = dopo(come) {
-            let p = p.to_string_lossy().into_owned();
-            // La disinstallazione li rimette tutti e due con una domanda sola.
-            let quali = [sistema::Programma::Ghub, sistema::Programma::Armoury].into_iter().filter(|q| q.sigla() == p || (p == "tutti" && !si && blocca::stato(*q) == blocca::Stato::Bloccato));
-            std::process::exit(quali.map(|q| blocca::da_amministratore(q, si)).max().unwrap_or(0));
+    if ha("--permessi-no") {
+        std::process::exit(permessi::togli());
+    }
+    for cosa in ["--chiudi", "--ventole", "--blocca", "--sblocca"] {
+        if let Some(su) = dopo(cosa).map(|p| p.to_string_lossy().into_owned())
+            && let Some(mut e) = permessi::una_cosa(cosa, &su)
+        {
+            // È la disinstallazione: se ne vanno anche i permessi, con la stessa domanda.
+            if (cosa, su.as_str()) == ("--sblocca", "tutti") {
+                e = e.max(permessi::togli());
+            }
+            std::process::exit(e);
         }
     }
     // Riavviata dopo un aggiornamento: prima deve uscire la versione vecchia.

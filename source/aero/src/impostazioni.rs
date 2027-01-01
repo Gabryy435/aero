@@ -539,6 +539,21 @@ impl App {
             }
             y = r.basso() + 24.;
         }
+        // Il permesso di amministratore, una volta per tutte. Lo stato è quello di Windows.
+        if ui.s.ora - self.permessi.1 > 2000. {
+            self.permessi = (crate::permessi::stato(), ui.s.ora);
+        }
+        ui.testo(x.x + 24., y, t("windows"), Stile::Secondario, tema.secondario, Allinea::Inizio);
+        y += 24.;
+        let r = rett(x.x, y, x.l, RIGA + 12.);
+        ui.t.lastra(r, TONDO, &tema);
+        let su = self.permessi.0 != crate::permessi::Stato::No;
+        let nota = if self.dando { "attesaPermesso" } else if self.permessi.0 == crate::permessi::Stato::Vecchi { "permessiVecchi" } else { "permessiNota" };
+        if ui.riga_interruttore(id("permessi"), rett(r.x + 24., r.y + 6., r.l - 48., RIGA), t("permessi"), t(nota), su, self.dando) {
+            self.dando = true;
+            self.effetti.push(Effetto::Permessi(!su));
+        }
+        y = r.basso() + 24.;
         // Ciò che si era impostato negli altri programmi, portato qui con un tasto.
         ui.testo(x.x + 24., y, t("trasferimento"), Stile::Secondario, tema.secondario, Allinea::Inizio);
         let r = rett(x.x, y + 24., x.l, 2. * RIGA + 12.);

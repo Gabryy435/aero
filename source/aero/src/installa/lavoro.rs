@@ -55,6 +55,9 @@ impl Posto {
         let k = format!(r"Software\Aero-Prova\{}", d.file_name().unwrap_or_default().to_string_lossy());
         Self { avvio: format!(r"{k}\Run"), chiave: k, menu: d.join("menu"), desktop: d.join("desktop"), dati: d.join("dati"), proposta: d.join("Aero") }
     }
+    pub fn di_prova(&self) -> bool {
+        self.chiave.starts_with(r"Software\Aero-Prova")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -332,12 +335,27 @@ fn avvio_di(p: &Posto, d: &Path) -> bool {
     leggi(&p.avvio, "Aero").is_some_and(|v| v.to_lowercase().starts_with(&format!("\"{}\"", d.join(AERO).display()).to_lowercase()))
 }
 
+/// Dà o toglie ad Aero il permesso di amministratore, se non è già come lo si vuole. Falso se non è riuscito.
+pub fn permessi(p: &Posto, d: &Path, si: bool, hwnd: isize) -> bool {
+    use crate::permessi::{Stato, stato_di, utente};
+    if p.di_prova() || hwnd == 0 {
+        return true;
+    }
+    let exe = d.join(AERO);
+    match (stato_di(&exe), si) {
+        (Stato::Si, true) | (Stato::No, false) => true,
+        (_, true) => utente().is_some_and(|u| riavvia_da_amministratore(hwnd, &exe, &format!("--permessi-si {u}")).is_ok()),
+        (_, false) => riavvia_da_amministratore(hwnd, &exe, "--permessi-no").is_ok(),
+    }
+}
+
 pub fn disinstalla(p: &Posto, d: &Path, anche_dati: bool, hwnd: isize) -> Result<(), Guaio> {
     spegni(d)?;
     // Se Aero teneva chiusi G HUB o Armoury Crate, prima di andarsene li rimette com'erano. Se il permesso non arriva si toglie lo stesso.
     if hwnd != 0 {
         use crate::sistema::Programma::{Armoury, Ghub};
-        if [Ghub, Armoury].into_iter().any(|p| crate::blocca::stato(p) == crate::blocca::Stato::Bloccato) {
+        let permessi = !p.di_prova() && crate::permessi::stato_di(&d.join(AERO)) != crate::permessi::Stato::No;
+        if permessi || [Ghub, Armoury].into_iter().any(|p| crate::blocca::stato(p) == crate::blocca::Stato::Bloccato) {
             let _ = riavvia_da_amministratore(hwnd, &d.join(AERO), "--sblocca tutti");
         }
         crate::blocca::voce_di_avvio(Ghub, false);

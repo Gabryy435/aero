@@ -24,6 +24,9 @@ mod aura_protocol;
 #[path = "../blocca.rs"]
 #[allow(dead_code)]
 mod blocca;
+#[path = "../permessi.rs"]
+#[allow(dead_code)]
+mod permessi;
 #[path = "../novita.rs"]
 #[allow(dead_code)]
 mod novita;
@@ -181,7 +184,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
 const LARGA: f32 = 640.;
-const ALTA: f32 = 560.;
+const ALTA: f32 = 612.;
 const NOVITA: u32 = WM_APP + 1;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +213,10 @@ struct App {
     /// Versione già installata.
     prima: Option<String>,
     desktop: bool,
+    /// Dare ad Aero il permesso di amministratore una volta per tutte.
+    permessi: bool,
+    /// Aero è installata, ma Windows non ha dato il permesso.
+    negato: bool,
     dati: bool,
     ci_sono_dati: bool,
     disinstalla: bool,
@@ -223,6 +230,7 @@ impl App {
         Self {
             pagina: if disinstalla { Pagina::Togliere } else { Pagina::Scelta },
             desktop: c.is_none() || lavoro::icona_sul_desktop(&posto),
+            permessi: !posto.di_prova() && permessi::copia().is_some_and(|f| permessi::stato_di(&f) != permessi::Stato::No), negato: false,
             dove: togliere.or(c.as_ref().map(|x| x.0.clone())).unwrap_or(posto.proposta.clone()),
             prima: c.map(|x| x.1), ci_sono_dati: lavoro::ha_dati(&posto), posto, dati: false, disinstalla, effetti: vec![], vista: None,
         }
@@ -245,7 +253,7 @@ impl App {
                     _ => ("i_ce_t", "i_ce_f", "i_ancora"),
                 };
                 self.testa(ui, cx, t(titolo), t(frase), None);
-                let r = rett(MARGINE + 24., 316., l - 2. * MARGINE - 48., 128.);
+                let r = rett(MARGINE + 24., 316., l - 2. * MARGINE - 48., 186.);
                 ui.t.lastra(r, TONDO, &tema);
                 let q = rett(r.x + 24., r.y + 6., r.l - 48., 58.);
                 let lb = ui.larghezza_pulsante(t("i_cambia"));
@@ -260,7 +268,11 @@ impl App {
                 if ui.riga_interruttore(id("desktop"), q.sposta(0., 58.), t("i_desktop"), "", self.desktop, false) {
                     self.desktop ^= true;
                 }
-                self.grande(ui, "avanti", cx, 468., t(tasto), Effetto::Installa);
+                ui.filo(q.x, q.basso() + 58., q.l);
+                if ui.riga_interruttore(id("permessi"), q.sposta(0., 116.), t("permessi"), t("i_permessi_f"), self.permessi, false) {
+                    self.permessi ^= true;
+                }
+                self.grande(ui, "avanti", cx, 522., t(tasto), Effetto::Installa);
             }
             Pagina::Togliere => {
                 self.testa(ui, cx, t("i_togli_t"), t("i_togli_f"), None);
@@ -284,7 +296,7 @@ impl App {
                 ui.t.riempi(rett(r.x + (r.l - 72.) * p, r.y, 72., 4.), 2., tema.accento);
             }
             Pagina::Fatto => {
-                self.testa(ui, cx, t("i_fatto_t"), t("i_fatto_f"), Some(true));
+                self.testa(ui, cx, t("i_fatto_t"), t(if self.negato { "i_fatto_no" } else { "i_fatto_f" }), Some(true));
                 self.grande(ui, "apri", cx, 372., t("apri"), Effetto::Apri);
                 self.sotto(ui, cx, 432., t("chiudi"), Effetto::Chiudi);
             }
@@ -366,6 +378,7 @@ impl App {
         self.pagina = match r {
             Ok(d) => {
                 self.dove = d;
+                self.negato = NEGATO.swap(false, std::sync::atomic::Ordering::Relaxed);
                 if self.disinstalla { Pagina::Tolta } else { Pagina::Fatto }
             }
             Err(Guaio::Permesso) => Pagina::Errore(t("i_e_permesso").into()),
@@ -373,6 +386,9 @@ impl App {
         };
     }
 }
+
+/// Lo dice il filo che installa: Aero c'è, il permesso no.
+static NEGATO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Un percorso lungo perde il mezzo: contano il disco e l'ultima cartella.
 fn accorcia(ui: &mut Ui, s: &str, l: f32) -> String {
@@ -511,15 +527,19 @@ fn esegui_effetti() {
                     });
                 }
                 Effetto::Installa | Effetto::Togli => {
-                    let Some((posto, dove, desktop, dati, manda)) = con(|f| {
+                    let Some((posto, dove, desktop, dati, permessi, manda)) = con(|f| {
                         f.app.pagina = Pagina::Lavoro;
-                        (f.app.posto.clone(), f.app.dove.clone(), f.app.desktop, f.app.dati, f.esiti.0.clone())
+                        (f.app.posto.clone(), f.app.dove.clone(), f.app.desktop, f.app.dati, f.app.permessi, f.esiti.0.clone())
                     }) else { return };
                     let h = hwnd.0 as isize;
                     std::thread::spawn(move || {
                         let inizio = std::time::Instant::now();
                         unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
                         let r = if e == Effetto::Installa { lavoro::installa(&posto, &dove, desktop, h) } else { lavoro::disinstalla(&posto, &dove, dati, h).map(|()| dove) };
+                        // I permessi vengono dopo: se Windows dice di no Aero è installata lo stesso.
+                        if let Ok(d) = &r && e == Effetto::Installa && !lavoro::permessi(&posto, d, permessi, h) {
+                            NEGATO.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
                         // Più veloce di così sarebbe solo un lampo sullo schermo.
                         std::thread::sleep(std::time::Duration::from_millis(700).saturating_sub(inizio.elapsed()));
                         let _ = manda.send(r);

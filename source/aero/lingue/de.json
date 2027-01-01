@@ -691,7 +691,6 @@
  "riprendiArmoury": "Licht aus Armoury Crate zurückholen",
  "barraFn": "Touchleiste nur mit Fn",
  "barraFnNota": "Ausgeschaltet regelt die Leiste die Lautstärke allein",
- "nvBarra": "Die Touchleiste funktioniert|Wischen ändert die Lautstärke, in jedem Profil. Soll sie nur mit gedrückter Fn-Taste reagieren, gibt es einen Schalter auf der Tastaturseite unter Spiel",
  "vDettagli": "Details kopieren",
  "vCopiati": "Details kopiert: Füge sie bei der Person ein, die dir mit Aero hilft",
  "nvVentole": "Lüfter auf B650-Mainboards|Aero schreibt die Kurven so, wie neuere Mainboards sie wollen. Lehnt eines ab, kopiert eine Taste seine Antwort",
@@ -702,5 +701,14 @@
  "sfumatura": "Farbverlauf",
  "vModo": "Das vorige Profil ist zurück, der Anschluss blieb aber auf PWM. Bleibt der Lüfter auf Maximum, stelle im BIOS wieder Auto ein",
  "nvEffetti": "Effekte wie in Armoury Crate|Die Tastatur spielt ihre eigenen ab, in denselben Geschwindigkeiten. Für den Regenbogen gibt es auch die sieben fertigen Verläufe und die Streifenbreite",
- "tuttiColori": "Alle Farben"
+ "tuttiColori": "Alle Farben",
+ "windows": "Windows",
+ "permessi": "Administratorrechte",
+ "permessiNota": "Windows fragt einmal, danach nicht mehr bei Lüftern und zu schließenden Programmen",
+ "permessiVecchi": "Aero wurde aktualisiert: Beim nächsten Mal fragt Windows noch einmal",
+ "permessiAltro": "Ein anderes Konto hat geantwortet: Die Rechte braucht deines, und es muss Administrator sein",
+ "permessiErrore": "Die Rechte wurden nicht gespeichert: Aero bleibt wie bisher. Versuche es erneut",
+ "i_permessi_f": "Für Lüfter und zu schließende Programme, ohne weitere Fragen",
+ "i_fatto_no": "Du findest sie im Startmenü. Windows hat die Administratorrechte nicht erteilt: Du kannst sie in den Einstellungen von Aero geben",
+ "nvPermessi": "Administratorrechte|Gib sie Aero einmal, in den Einstellungen oder bei der Installation: Windows fragt dann nicht mehr bei Lüftern und zu schließenden Programmen"
 }

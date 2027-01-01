@@ -691,7 +691,6 @@
  "riprendiArmoury": "Riprendi la luce di Armoury Crate",
  "barraFn": "Barra touch solo con Fn",
  "barraFnNota": "Spenta, la barra cambia il volume da sola",
- "nvBarra": "La barra touch funziona|Scorrendo cambi il volume, in ogni profilo. Se preferisci che risponda solo tenendo premuto Fn c’è un interruttore nella pagina della tastiera, in Gioco",
  "vDettagli": "Copia i dettagli",
  "vCopiati": "Dettagli copiati: incollali a chi ti aiuta con Aero",
  "nvVentole": "Ventole sulle schede B650|Aero scrive le curve come le vogliono le schede nuove. Se una le rifiuta, un pulsante copia ciò che ha risposto",
@@ -702,5 +701,14 @@
  "sfumatura": "Sfumatura",
  "vModo": "Il profilo di prima è tornato, ma l'attacco è rimasto in PWM. Se la ventola resta al massimo, rimetti Auto nel BIOS",
  "nvEffetti": "Effetti come in Armoury Crate|La tastiera fa girare i suoi, alle stesse velocità. Per l’arcobaleno ci sono anche le sette sfumature pronte e lo spessore delle fasce",
- "tuttiColori": "Tutti i colori"
+ "tuttiColori": "Tutti i colori",
+ "windows": "Windows",
+ "permessi": "Permessi di amministratore",
+ "permessiNota": "Windows lo chiede una volta sola, poi non più per ventole e programmi da chiudere",
+ "permessiVecchi": "Aero è stata aggiornata: la prossima volta Windows lo chiede ancora una volta",
+ "permessiAltro": "Ha risposto un altro account: il permesso serve al tuo, che deve essere amministratore",
+ "permessiErrore": "Il permesso non è stato salvato: Aero resta com’era. Riprova",
+ "i_permessi_f": "Per ventole e programmi da chiudere, senza altre domande",
+ "i_fatto_no": "La trovi nel menu Start. Windows non ha dato il permesso di amministratore: puoi darlo dalle Impostazioni di Aero",
+ "nvPermessi": "Permessi di amministratore|Dalli ad Aero una volta sola, nelle Impostazioni o durante l’installazione: Windows non chiederà più conferma per le ventole e i programmi da chiudere"
 }

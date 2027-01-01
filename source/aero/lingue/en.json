@@ -691,7 +691,6 @@
  "riprendiArmoury": "Bring back the Armoury Crate light",
  "barraFn": "Touch bar only with Fn",
  "barraFnNota": "When off, the bar changes the volume by itself",
- "nvBarra": "The touch bar works|Slide to change the volume, in every profile. If you prefer it to answer only while you hold Fn, there is a switch on the keyboard page, under Gaming",
  "vDettagli": "Copy the details",
  "vCopiati": "Details copied: paste them to whoever helps you with Aero",
  "nvVentole": "Fans on B650 boards|Aero writes the curves the way newer boards want them. If one refuses, a button copies what it answered",
@@ -702,5 +701,14 @@
  "sfumatura": "Gradient",
  "vModo": "The previous profile is back, but the connector stayed in PWM. If the fan stays at full speed, set Auto again in the BIOS",
  "nvEffetti": "Effects as in Armoury Crate|The keyboard runs its own, at the same speeds. The rainbow also has the seven ready gradients and the width of its bands",
- "tuttiColori": "All colors"
+ "tuttiColori": "All colors",
+ "windows": "Windows",
+ "permessi": "Administrator permission",
+ "permessiNota": "Windows asks once, then no more for fans and programs to close",
+ "permessiVecchi": "Aero was updated: next time Windows asks once more",
+ "permessiAltro": "Another account answered: the permission is for yours, which must be an administrator",
+ "permessiErrore": "The permission was not saved: Aero stays as it was. Try again",
+ "i_permessi_f": "For fans and programs to close, without more questions",
+ "i_fatto_no": "You find it in the Start menu. Windows did not give the administrator permission: you can give it from Aero’s Settings",
+ "nvPermessi": "Administrator permission|Give it to Aero once, in Settings or while installing: Windows will no longer ask about fans and programs to close"
 }

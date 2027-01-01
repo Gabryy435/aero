@@ -470,7 +470,7 @@ impl Maniglia {
         }
         self.posta = Some(posta);
         let _ = std::thread::Builder::new().name("Aero ventole".into()).spawn(move || {
-            let errore = filo(|cosa| crate::sistema::avvia_da_amministratore(hwnd, cosa), &arrivo, &quadro, &avvisa).err();
+            let errore = filo(|cosa| crate::permessi::avvia(hwnd, cosa), &arrivo, &quadro, &avvisa).err();
             drop(arrivo);
             *quadro.lock().unwrap() = Quadro { errore, ..Default::default() };
             avvisa();
@@ -478,11 +478,9 @@ impl Maniglia {
     }
 }
 
-fn filo(avvia: impl FnOnce(&str) -> Option<windows::Win32::Foundation::HANDLE>, arrivo: &Receiver<Lavoro>, quadro: &Mutex<Quadro>, avvisa: &impl Fn()) -> Result<(), String> {
-    use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+fn filo(avvia: impl FnOnce(&str) -> Option<crate::permessi::Aiuto>, arrivo: &Receiver<Lavoro>, quadro: &Mutex<Quadro>, avvisa: &impl Fn()) -> Result<(), String> {
     use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
     use windows::Win32::System::Pipes::*;
-    use windows::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
     use std::os::windows::io::FromRawHandle;
     let guasto = || "vNonRisponde".to_string();
     let mut caso = [0u8; 16];
@@ -502,14 +500,14 @@ fn filo(avvia: impl FnOnce(&str) -> Option<windows::Win32::Foundation::HANDLE>, 
             let mut chi = 0;
             let _ = ConnectNamedPipe(canale, None);
             if GetNamedPipeClientProcessId(canale, &mut chi).is_ok() && chi != 0 {
-                arrivata = chi == GetProcessId(aiuto);
+                arrivata = aiuto.e_lui(chi);
                 break;
             }
-            if WaitForSingleObject(aiuto, 50) != WAIT_TIMEOUT {
+            if !aiuto.ancora_qui(50) {
                 break;
             }
         }
-        let _ = CloseHandle(aiuto);
+        drop(aiuto);
         let modo = PIPE_READMODE_BYTE | PIPE_WAIT;
         if !arrivata || SetNamedPipeHandleState(canale, Some(&modo), None, None).is_err() {
             return Err(guasto());
@@ -694,7 +692,7 @@ mod prove {
         let avvia = |cosa: &str| {
             let nome = cosa.strip_prefix("--ventole ").unwrap().to_string();
             std::thread::spawn(move || servi(&nome));
-            Some(unsafe { windows::Win32::System::Threading::GetCurrentProcess() })
+            Some(crate::permessi::Aiuto::Processo(unsafe { windows::Win32::System::Threading::GetCurrentProcess() }))
         };
         filo(avvia, &arrivo, &quadro, &|| { giri.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }).unwrap();
         let q = quadro.lock().unwrap().clone();

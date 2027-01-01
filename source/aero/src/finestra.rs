@@ -37,6 +37,7 @@ const NOVITA: u32 = WM_APP + 1;
 const NEGATA: u32 = WM_APP + 9;
 /// Finito di bloccare o sbloccare un programma; il primo numero dice se è andata: 0 sì, 1 no, 2 permesso negato.
 const BLOCCATO: u32 = WM_APP + 21;
+const PERMESSI: u32 = WM_APP + 22;
 const VASSOIO: u32 = WM_APP + 2;
 const RIAPRI: u32 = WM_APP + 3;
 const MACRO_FERMA: u32 = WM_APP + 4;
@@ -148,17 +149,9 @@ impl Campanello {
     }
 }
 
-/// Riavvia Aero coi permessi di amministratore per una cosa sola e aspetta che finisca. Nulla se il permesso non arriva.
+/// Fa fare una cosa a chi ha i permessi di amministratore e aspetta che finisca. Nulla se il permesso non arriva.
 fn da_amministratore(hwnd: isize, cosa: &str) -> Option<u32> {
-    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-    let p = sistema::avvia_da_amministratore(hwnd, cosa)?;
-    let mut esito = 1u32;
-    unsafe {
-        WaitForSingleObject(p, 120_000);
-        let _ = GetExitCodeProcess(p, &mut esito);
-        let _ = windows::Win32::Foundation::CloseHandle(p);
-    }
-    Some(esito)
+    Some(crate::permessi::avvia(hwnd, cosa)?.esito(120).unwrap_or(1))
 }
 
 /// Windows lo dice da solo quando cambia il programma davanti: non serve guardare di continuo.
@@ -1171,7 +1164,14 @@ fn esegui_effetti() {
                     Effetto::Termina(programma, admin) => {
                         // Le prove non chiudono mai i programmi di chi usa il PC.
                         if con(|f| f.isolata) == Some(false) {
-                            if admin {
+                            if admin && crate::permessi::stato() == crate::permessi::Stato::Si {
+                                // Il permesso c'è già: nessuna domanda.
+                                let c = Campanello(hwnd.0 as isize);
+                                let _ = std::thread::Builder::new().name("Aero chiude".into()).spawn(move || {
+                                    let bene = da_amministratore(c.0, &format!("--chiudi {}", programma.sigla())) == Some(0);
+                                    c.suona(if bene { NOVITA } else { NEGATA });
+                                });
+                            } else if admin {
                                 let io = wide(&std::env::current_exe().unwrap_or_default().to_string_lossy());
                                 let cosa = wide(&format!("--chiudi {}", programma.sigla()));
                                 // "runas": Windows chiede il permesso con la sua finestra. Fino a 32 vuol dire rifiutato.
@@ -1206,6 +1206,17 @@ fn esegui_effetti() {
                             });
                         } else {
                             con(|f| f.app.bloccando = None);
+                        }
+                    }
+                    Effetto::Permessi(si) => {
+                        if con(|f| f.isolata) == Some(false) {
+                            let c = Campanello(hwnd.0 as isize);
+                            let _ = std::thread::Builder::new().name("Aero permessi".into()).spawn(move || {
+                                let esito = crate::permessi::cambia(c.0, si);
+                                let _ = PostMessageW(Some(HWND(c.0 as _)), PERMESSI, WPARAM(esito.map_or(9, |e| e as usize)), LPARAM(0));
+                            });
+                        } else {
+                            con(|f| f.app.dando = false);
                         }
                     }
                     Effetto::Copia(testo) => {
@@ -1641,6 +1652,20 @@ fn tratta(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
             NOVITA => {
                 con(|f| f.novita());
                 esegui_effetti();
+                return zero;
+            }
+            PERMESSI => {
+                con(|f| {
+                    let ora = f.s.ora;
+                    (f.app.dando, f.app.permessi.1) = (false, f64::NEG_INFINITY);
+                    match w.0 {
+                        0 => {}
+                        3 => f.app.avvisa(ora, t("permessiAltro"), true),
+                        9 => f.app.avvisa(ora, t("bloccoNegato"), true),
+                        _ => f.app.avvisa(ora, t("permessiErrore"), true),
+                    }
+                    f.fotogramma(Evento::Nessuno);
+                });
                 return zero;
             }
             BLOCCATO => {

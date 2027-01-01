@@ -2,6 +2,13 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when something works in a different way.
 
+## 1.9.0-beta
+
+**New**
+
+- Administrator permission given once, in Settings or in the installer: after that Windows no longer asks each time you adjust the fans or close other programs. After an update it asks once more
+- Aero itself keeps running without special rights. The permission goes to a copy kept in Program Files, where only an administrator can write, which accepts a closed list of requests: fans, and closing or blocking G HUB and Armoury Crate. Turning the switch off, or uninstalling, removes it
+
 ## 1.8.0-beta
 
 **Changed**
